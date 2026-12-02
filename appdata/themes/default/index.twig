@@ -19,7 +19,7 @@
 
     {{ content|raw }}
 
-    {% if config.comments_url %}
+    {% if config.comments_url and meta.comments is not same as(false) %}
     <section id="comments">
         <h2>Comments</h2>
         <div id="remark42"></div>

@@ -205,8 +205,13 @@ class Pico extends PicoCore
 		foreach ($meta as $key => $value) {
 			if (is_array($value)) {
 				$newMeta[$key] = $this->purifyFileMeta($value);
+			} elseif (is_string($value)) {
+				$newMeta[$key] = $this->getHtmlPurifier()->purify($value);
 			} else {
-				$newMeta[$key] = $this->getHtmlPurifier()->purify((string) $value);
+				// booleans, numbers and null carry no markup; casting them to
+				// string would break strict type checks in themes (e.g.
+				// `meta.comments is same as(false)`)
+				$newMeta[$key] = $value;
 			}
 		}
 
