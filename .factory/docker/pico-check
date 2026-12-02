@@ -1,0 +1,17 @@
+#!/bin/sh
+# The checks of the factory's sandbox, run from the checkout: pico-check deps | lint | test
+set -e
+case "$1" in
+deps)
+    cmp composer.json /opt/pico/composer.json && cmp composer.lock /opt/pico/composer.lock || {
+        echo "composer.json or composer.lock differs from the copy the sandbox image was built from." >&2
+        echo "A person must copy both to .factory/docker/ on the default branch." >&2
+        exit 1
+    } ;;
+lint)
+    find lib tests appinfo -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null ;;
+test)
+    exec php /opt/pico/vendor/bin/phpunit --no-configuration --do-not-cache-result --bootstrap /opt/pico/bootstrap.php tests/Unit ;;
+*)
+    echo "usage: pico-check deps|lint|test" >&2; exit 2 ;;
+esac

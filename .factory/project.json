@@ -1,0 +1,8 @@
+{
+  "image": "python",
+  "gates": [
+    { "name": "deps", "command": ["pico-check", "deps"] },
+    { "name": "lint", "command": ["pico-check", "lint"] },
+    { "name": "test", "command": ["pico-check", "test"] }
+  ]
+}
