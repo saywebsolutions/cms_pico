@@ -90,8 +90,8 @@ re-run remap in reverse or restore from remark42's daily backup — no DNS actio
 
 ## Phase 5 — Post-cutover (T+1 day and later)
 
-- [ ] Raise TTL back to 3600 once stable.
-- [ ] Canonical `<link>` in theme claiming `https://saywebsolutions.com/...`
+- [x] Raise TTL back to 3600 once stable (done 2026-07-14, apex + www).
+- [x] Canonical `<link>` in theme claiming `https://saywebsolutions.com/...`
       (site remains reachable via the `nc.` URL; canonical prevents split indexing).
 - [ ] Google Search Console: verify domain, watch crawl stats/errors.
 - [ ] After ~2 weeks stable: decommission the old Deno Deploy project.
