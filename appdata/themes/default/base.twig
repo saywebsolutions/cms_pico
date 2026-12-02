@@ -10,6 +10,9 @@
     {% if meta.robots %}
     <meta name="robots" content="{{ meta.robots|e('html_attr') }}">
     {% endif %}
+    {% if canonical_url %}
+    <link rel="canonical" href="{{ canonical_url|e('html_attr') }}">
+    {% endif %}
     <link rel="stylesheet" href="{{ theme_url }}/style.css">
     {% block head %}{% endblock %}
 </head>

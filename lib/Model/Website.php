@@ -300,4 +300,43 @@ class Website extends WebsiteCore
 
 		return \OC::$WEBROOT . '/sites/' . urlencode($this->getSite()) . '/';
 	}
+
+	/**
+	 * Returns the canonical (absolute) URL of a page of this website.
+	 *
+	 * Websites with a custom domain are canonically served from the root of
+	 * their first listed domain, all other websites from their Nextcloud URL
+	 * under the long route. The result neither depends on the route nor the
+	 * host the page was requested through, and never has a query string or
+	 * fragment. The page path is encoded the same way as by Pico's link filter.
+	 *
+	 * @param string $page Pico page ID or request URL, e.g. "blog/index" or "blog/post"
+	 *
+	 * @return string
+	 */
+	public function getCanonicalUrl(string $page): string
+	{
+		$page = preg_replace('/[?#].*$/s', '', $page);
+		$page = trim($page, '/');
+
+		// drop "index", just like Pico::getPageUrl()
+		if ($page === 'index') {
+			$page = '';
+		} elseif (substr($page, -6) === '/index') {
+			$page = substr($page, 0, -6);
+		}
+
+		$pagePath = ($page !== '') ? implode('/', array_map('rawurlencode', explode('/', $page))) : '';
+
+		$domain = $this->configService->getCanonicalDomain($this->getSite());
+		if ($domain !== null) {
+			return 'https://' . $domain . '/' . $pagePath;
+		}
+
+		$route = Application::APP_NAME . '.Pico.getPage';
+		$parameters = ['site' => $this->getSite(), 'page' => ''];
+		$baseUrl = $this->urlGenerator->getAbsoluteURL($this->urlGenerator->linkToRoute($route, $parameters));
+
+		return rtrim($baseUrl, '/') . '/' . $pagePath;
+	}
 }

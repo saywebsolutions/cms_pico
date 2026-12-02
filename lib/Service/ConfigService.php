@@ -161,6 +161,22 @@ class ConfigService
 	}
 
 	/**
+	 * Returns the canonical custom domain of a website.
+	 *
+	 * If multiple domains map to the same website, the first one listed in
+	 * the custom_domains setting is the canonical one.
+	 *
+	 * @param string $site
+	 *
+	 * @return string|null the canonical domain, or NULL if the website has no custom domain
+	 */
+	public function getCanonicalDomain(string $site): ?string
+	{
+		$domain = array_search($site, $this->getCustomDomains(), true);
+		return ($domain !== false) ? (string) $domain : null;
+	}
+
+	/**
 	 * @param string $key
 	 *
 	 * @return string

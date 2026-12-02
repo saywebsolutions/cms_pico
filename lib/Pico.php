@@ -139,6 +139,23 @@ class Pico extends PicoCore
 	}
 
 	/**
+	 * Adds the canonical URL of the current page to the template variables.
+	 *
+	 * @return array template variables
+	 */
+	protected function getTwigVariables(): array
+	{
+		$twigVariables = parent::getTwigVariables();
+
+		if ($this->website !== null) {
+			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;
+			$twigVariables['canonical_url'] = $this->website->getCanonicalUrl($page);
+		}
+
+		return $twigVariables;
+	}
+
+	/**
 	 * Checks whether a file is readable in Nextcloud and returns the raw contents of this file
 	 *
 	 * @param string $absolutePath file path

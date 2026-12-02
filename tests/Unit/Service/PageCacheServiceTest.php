@@ -56,6 +56,9 @@ class PageCacheServiceTest extends TestCase
 	/** @var string */
 	private $websiteEtag = 'etag-1';
 
+	/** @var string */
+	private $customDomains = '';
+
 	/** @var int */
 	private $websiteType = WebsiteCore::TYPE_PUBLIC;
 
@@ -69,6 +72,9 @@ class PageCacheServiceTest extends TestCase
 
 		$this->configService = $this->createMock(ConfigService::class);
 		$this->configService->method('getAppValue')->willReturnCallback(function (string $key) {
+			if ($key === ConfigService::CUSTOM_DOMAINS) {
+				return $this->customDomains;
+			}
 			return ($key === ConfigService::PAGE_CACHE) ? '1' : '';
 		});
 
@@ -238,5 +244,18 @@ class PageCacheServiceTest extends TestCase
 		$this->assertSame('<html>a</html>', $service->get('test_site', 'a', null, false)['html']);
 		$this->assertSame('<html>b</html>', $service->get('test_site', 'b', null, false)['html']);
 		$this->assertNull($service->get('test_site', 'c', null, false));
+	}
+
+	public function testCustomDomainChangeInvalidates(): void
+	{
+		// the canonical URL depends on the custom domains, so cached pages must not outlive a change
+		$service = $this->createPageCacheService();
+
+		$this->customDomains = '{"example.com": "test_site"}';
+		$service->set('test_site', '', null, false, '<link rel="canonical" href="https://example.com/">', false);
+		$this->assertNotNull($service->get('test_site', '', null, false));
+
+		$this->customDomains = '{"example.org": "test_site"}';
+		$this->assertNull($service->get('test_site', '', null, false));
 	}
 }

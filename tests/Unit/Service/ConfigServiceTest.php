@@ -94,4 +94,19 @@ class ConfigServiceTest extends TestCase
 	{
 		$this->assertFalse($this->createConfigService('')->hasCustomDomain('my_site'));
 	}
+
+	public function testCanonicalDomainIsFirstListedDomain(): void
+	{
+		$service = $this->createConfigService(
+			'{"www.example.com": "my_site", "example.com": "my_site", "other.com": "other_site"}'
+		);
+		$this->assertSame('www.example.com', $service->getCanonicalDomain('my_site'));
+		$this->assertSame('other.com', $service->getCanonicalDomain('other_site'));
+	}
+
+	public function testCanonicalDomainWithoutCustomDomain(): void
+	{
+		$this->assertNull($this->createConfigService('')->getCanonicalDomain('my_site'));
+		$this->assertNull($this->createConfigService('{"example.com": "other_site"}')->getCanonicalDomain('my_site'));
+	}
 }
