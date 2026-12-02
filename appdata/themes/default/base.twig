@@ -13,6 +13,16 @@
     {% if canonical_url %}
     <link rel="canonical" href="{{ canonical_url|e('html_attr') }}">
     {% endif %}
+    <meta property="og:title" content="{{ (meta.title ?: site_title)|e('html_attr') }}">
+    <meta property="og:site_name" content="{{ site_title|e('html_attr') }}">
+    {% if canonical_url %}
+    <meta property="og:url" content="{{ canonical_url|e('html_attr') }}">
+    {% endif %}
+    {% if meta.description %}
+    <meta property="og:description" content="{{ meta.description|striptags|e('html_attr') }}">
+    {% endif %}
+    <meta property="og:type" content="{{ (meta.date ? 'article' : 'website')|e('html_attr') }}">
+    <meta name="twitter:card" content="summary">
     <link rel="stylesheet" href="{{ theme_url }}/style.css">
     {% block head %}{% endblock %}
 </head>
