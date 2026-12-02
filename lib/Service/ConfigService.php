@@ -70,6 +70,9 @@ class ConfigService
 	/** @var string Whether rendered pages of public websites are cached ('1' or '0') */
 	public const PAGE_CACHE = 'page_cache';
 
+	/** @var string Opaque value mixed into page cache keys; change it to invalidate all cached pages at once */
+	public const PAGE_CACHE_SALT = 'page_cache_salt';
+
 	/** @var IConfig */
 	protected $config;
 
@@ -104,6 +107,7 @@ class ConfigService
 			self::COMMENTS_URL => '',
 			self::CUSTOM_DOMAINS => '',
 			self::PAGE_CACHE => '1',
+			self::PAGE_CACHE_SALT => '',
 		];
 	}
 

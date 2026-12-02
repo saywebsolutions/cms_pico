@@ -33,8 +33,9 @@ use OCP\IRequest;
  *
  * The cache key contains the website folder's etag plus every app setting
  * that influences the rendered HTML, so entries invalidate themselves when
- * content, themes, plugins or relevant configuration change - there is no
- * explicit invalidation.
+ * content, themes, plugins or relevant configuration change. For a manual
+ * flush, change the `page_cache_salt` app setting - it is part of every key,
+ * so any new value invalidates all cached pages at once.
  *
  * Rendered pages embed the per-request CSP nonce; the nonce used at render
  * time is stored with the entry and replaced with the current request's
@@ -176,6 +177,7 @@ class PageCacheService
 			$this->configService->getAppValue(ConfigService::LINK_MODE),
 			$this->configService->getAppValue(ConfigService::COMMENTS_URL),
 			$this->configService->getAppValue(ConfigService::CUSTOM_DOMAINS),
+			$this->configService->getAppValue(ConfigService::PAGE_CACHE_SALT),
 		]));
 	}
 }
