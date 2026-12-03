@@ -44,6 +44,7 @@ use OCP\Files\InvalidPathException;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IConfig;
+use OCP\Lock\LockedException;
 use OCP\Server;
 use Psr\Log\LoggerInterface;
 
@@ -160,6 +161,9 @@ class PicoService
 			} catch (WebsiteInvalidFilesystemException $e) {
 				throw $e;
 			} catch (InvalidPathException | NotFoundException | NotPermittedException $e) {
+				throw $e;
+			} catch (LockedException $e) {
+				// a content file is locked for a moment; the caller decides whether to try again
 				throw $e;
 			} catch (\Exception $e) {
 				$exception = new PicoRuntimeException($e);

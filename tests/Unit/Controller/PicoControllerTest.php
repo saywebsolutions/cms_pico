@@ -1,0 +1,225 @@
+<?php
+/**
+ * CMS Pico - Create websites using Pico CMS for Nextcloud.
+ *
+ * @license GNU AGPL version 3 or any later version
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+declare(strict_types=1);
+
+namespace OCA\CMSPico\Tests\Unit\Controller;
+
+use OC\Security\CSP\ContentSecurityPolicyNonceManager;
+use OCA\CMSPico\Controller\PicoController;
+use OCA\CMSPico\Exceptions\WebsiteNotFoundException;
+use OCA\CMSPico\Model\PicoPage;
+use OCA\CMSPico\Service\ConfigService;
+use OCA\CMSPico\Service\PageCacheService;
+use OCA\CMSPico\Service\WebsitesService;
+use OCP\AppFramework\Http;
+use OCP\IL10N;
+use OCP\IRequest;
+use OCP\IURLGenerator;
+use OCP\IUserSession;
+use OCP\Lock\LockedException;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+
+class PicoControllerTest extends TestCase
+{
+	/** @var WebsitesService|MockObject */
+	private $websitesService;
+
+	/** @var PageCacheService|MockObject */
+	private $pageCacheService;
+
+	/** @var int[] waits (in milliseconds) the controller asked for between render attempts */
+	private $waits = [];
+
+	/** @var bool whether this test put its stand-in server container in place */
+	private $serverReplaced = false;
+
+	protected function setUp(): void
+	{
+		$this->websitesService = $this->createMock(WebsitesService::class);
+
+		$this->pageCacheService = $this->createMock(PageCacheService::class);
+		$this->pageCacheService->method('get')->willReturn(null);
+
+		$this->waits = [];
+
+		// Nextcloud's responses read their default headers and the CSP nonce from
+		// \OC::$server; without a running server, these tests provide a stand-in
+		if (!class_exists('OC')) {
+			class_alias(NextcloudServerStandIn::class, 'OC');
+		}
+		if (\OC::$server === null) {
+			\OC::$server = $this->createServerContainer();
+			$this->serverReplaced = true;
+		}
+	}
+
+	protected function tearDown(): void
+	{
+		if ($this->serverReplaced) {
+			\OC::$server = null;
+			$this->serverReplaced = false;
+		}
+	}
+
+	private function createServerContainer(): ContainerInterface
+	{
+		$request = $this->createMock(IRequest::class);
+		$request->method('getId')->willReturn('test-request');
+
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('getUser')->willReturn(null);
+
+		$nonceManager = $this->createMock(ContentSecurityPolicyNonceManager::class);
+		$nonceManager->method('getNonce')->willReturn('test-nonce');
+
+		$configService = $this->createMock(ConfigService::class);
+		$configService->method('getAppValue')->willReturn('');
+
+		$services = [
+			IRequest::class => $request,
+			IUserSession::class => $userSession,
+			ContentSecurityPolicyNonceManager::class => $nonceManager,
+			ConfigService::class => $configService,
+		];
+
+		$container = $this->createMock(ContainerInterface::class);
+		$container->method('has')->willReturnCallback(function (string $id) use ($services): bool {
+			return isset($services[$id]);
+		});
+		$container->method('get')->willReturnCallback(function (string $id) use ($services) {
+			if (!isset($services[$id])) {
+				throw new \RuntimeException('Unexpected service in test: ' . $id);
+			}
+			return $services[$id];
+		});
+
+		return $container;
+	}
+
+	private function createController(): PicoController
+	{
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('isLoggedIn')->willReturn(false);
+
+		$l10n = $this->createMock(IL10N::class);
+		$l10n->method('t')->willReturnArgument(0);
+
+		// records the waits between render attempts instead of really waiting
+		$waits = &$this->waits;
+		return new class (
+			$this->createMock(IRequest::class),
+			$this->createMock(IURLGenerator::class),
+			$userSession,
+			$l10n,
+			$this->websitesService,
+			$this->pageCacheService,
+			$waits
+		) extends PicoController {
+			/** @var int[] */
+			private $waits;
+
+			public function __construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService, array &$waits)
+			{
+				parent::__construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService);
+				$this->waits = &$waits;
+			}
+
+			protected function waitBeforeRetry(int $milliseconds): void
+			{
+				$this->waits[] = $milliseconds;
+			}
+		};
+	}
+
+	public function testLockedContentFileOnceIsRetriedAndServed(): void
+	{
+		// ticket #14: a content file is locked for a moment while many pages render at once
+		$picoPage = $this->createMock(PicoPage::class);
+		$picoPage->method('render')->willReturn('<html>page</html>');
+		$picoPage->method('is404Content')->willReturn(false);
+
+		$calls = 0;
+		$this->websitesService->method('getPage')->willReturnCallback(
+			function () use (&$calls, $picoPage) {
+				if ($calls++ === 0) {
+					throw new LockedException('content/index.md');
+				}
+				return $picoPage;
+			}
+		);
+
+		$response = $this->createController()->getPage('test_site', '');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('MISS', $response->getHeaders()['X-Pico-Cache'] ?? null);
+		$this->assertSame('<html>page</html>', $response->render());
+	}
+
+	public function testStillLockedContentFileAnswers503AndIsNotCached(): void
+	{
+		$this->websitesService->method('getPage')->willThrowException(new LockedException('content/index.md'));
+
+		$this->pageCacheService->expects($this->never())->method('set');
+
+		$response = $this->createController()->getPage('test_site', '');
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $response->getStatus());
+		$this->assertArrayHasKey('Retry-After', $response->getHeaders());
+	}
+
+	public function testStillLockedWaitsAboutOneSecondInAllBeforeAnswering503(): void
+	{
+		$this->websitesService->expects($this->exactly(4))->method('getPage')
+			->willThrowException(new LockedException('content/index.md'));
+		$this->pageCacheService->expects($this->never())->method('set');
+
+		$response = $this->createController()->getPage('test_site', '');
+
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $response->getStatus());
+		$this->assertSame('5', $response->getHeaders()['Retry-After'] ?? null);
+		$this->assertCount(3, $this->waits);
+		$this->assertGreaterThanOrEqual(800, array_sum($this->waits));
+		$this->assertLessThanOrEqual(1200, array_sum($this->waits));
+	}
+
+	public function testOtherErrorsAreNotRetried(): void
+	{
+		$this->websitesService->expects($this->once())->method('getPage')
+			->willThrowException(new WebsiteNotFoundException('test_site'));
+		$this->pageCacheService->expects($this->never())->method('set');
+
+		$response = $this->createController()->getPage('test_site', '');
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+		$this->assertSame([], $this->waits);
+	}
+}
+
+/**
+ * Stand-in for Nextcloud's \OC class (aliased to it in PicoControllerTest::setUp()) when no server is loaded.
+ */
+class NextcloudServerStandIn
+{
+	/** @var ContainerInterface|null */
+	public static $server;
+}

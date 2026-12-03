@@ -47,6 +47,7 @@ use OCA\CMSPico\Http\NotPermittedResponse;
 use OCA\CMSPico\Http\PicoAssetResponse;
 use OCA\CMSPico\Http\PicoErrorResponse;
 use OCA\CMSPico\Http\PicoPageResponse;
+use OCA\CMSPico\Http\ServiceUnavailableResponse;
 use OCA\CMSPico\Service\PageCacheService;
 use OCA\CMSPico\Service\WebsitesService;
 use OCP\AppFramework\Controller;
@@ -56,9 +57,21 @@ use OCP\IL10N;
 use OCP\IRequest;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
+use OCP\Lock\LockedException;
 
 class PicoController extends Controller
 {
+	/**
+	 * Waits (in milliseconds) before each new render attempt of a page whose
+	 * render met a locked file; about a second in total.
+	 *
+	 * @var int[]
+	 */
+	private const LOCKED_RETRY_DELAYS = [ 100, 300, 600 ];
+
+	/** @var int seconds a client should wait before asking again for a page that stayed locked */
+	private const LOCKED_RETRY_AFTER = 5;
+
 	/** @var IURLGenerator */
 	private $urlGenerator;
 
@@ -122,9 +135,24 @@ class PicoController extends Controller
 				return $response->addHeader('X-Pico-Cache', 'HIT');
 			}
 
-			$picoPage = $this->websitesService->getPage($site, $page, $userId, $proxyRequest);
-			$output = $picoPage->render();
-			$notFound = $picoPage->is404Content();
+			$retryDelays = self::LOCKED_RETRY_DELAYS;
+			while (true) {
+				try {
+					$picoPage = $this->websitesService->getPage($site, $page, $userId, $proxyRequest);
+					$output = $picoPage->render();
+					$notFound = $picoPage->is404Content();
+					break;
+				} catch (LockedException $e) {
+					// a content file is locked for a moment (e.g. many parallel renders); try again shortly
+					if (!$retryDelays) {
+						return new ServiceUnavailableResponse($this->l10n->t(
+							'The requested website page is busy right now. Please try again in a moment.'
+						), self::LOCKED_RETRY_AFTER);
+					}
+
+					$this->waitBeforeRetry(array_shift($retryDelays));
+				}
+			}
 
 			$this->pageCacheService->set($site, $page, $userId, $proxyRequest, $output, $notFound);
 
@@ -175,6 +203,16 @@ class PicoController extends Controller
 			);
 			return new PicoErrorResponse($errorMessage, $e);
 		}
+	}
+
+	/**
+	 * Waits before a page render is tried again after it met a locked file.
+	 *
+	 * @param int $milliseconds
+	 */
+	protected function waitBeforeRetry(int $milliseconds): void
+	{
+		usleep($milliseconds * 1000);
 	}
 
 	/**
