@@ -124,8 +124,8 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 - **2026-12-03** — Colour scheme toggle in the header
-- **2026-12-02** — saywebsolutions.com: search engines may index the site again (the proxy in front of it no longer sends Nextcloud's `X-Robots-Tag: none`; server configuration, not app code)
 - **2026-12-03** — Dark mode in the default theme
+- **2026-12-02** — saywebsolutions.com: search engines may index the site again (the proxy in front of it no longer sends Nextcloud's `X-Robots-Tag: none`; server configuration, not app code)
 - **2026-12-02** — Open Graph and Twitter card tags on every page
 - **2026-12-02** — A page can switch its comments off with `comments: false`
 - **2026-12-02** — `page_cache_salt` setting to flush the whole page cache
