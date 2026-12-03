@@ -96,7 +96,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 ### Phase 2 — Theme & content polish
 
-- [x] **Dark mode** — `prefers-color-scheme` support in the default theme (no toggle; the device's setting decides). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
+- [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
 - [ ] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
 - [ ] **Favicon** — the default theme links one; today `/favicon.ico` is a 404
 - [ ] **Post navigation** — previous/next links and related posts by shared tag
@@ -123,6 +123,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Colour scheme toggle in the header
 - **2026-12-03** — Dark mode in the default theme
 - **2026-12-02** — Open Graph and Twitter card tags on every page
 - **2026-12-02** — A page can switch its comments off with `comments: false`

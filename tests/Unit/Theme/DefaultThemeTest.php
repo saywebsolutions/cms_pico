@@ -260,11 +260,31 @@ class DefaultThemeTest extends TestCase
 		return $block;
 	}
 
-	private function darkBlock(string $css): array
+	/**
+	 * @return array<string, array{0: string, 1: string}> custom property name => [light value, dark value]
+	 */
+	private function lightDarkPairs(string $body): array
 	{
-		$block = $this->findBlock($css, '/@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{/');
-		$this->assertNotNull($block, 'style.css has no @media (prefers-color-scheme: dark) block');
-		return $block;
+		$pairs = [];
+		foreach ($this->customProperties($body) as $name => $value) {
+			$this->assertSame(1, preg_match('/^light-dark\((.*)\)$/s', $value, $match), $name . ' is not light-dark()');
+			$depth = 0;
+			$split = null;
+			for ($i = 0, $length = strlen($match[1]); $i < $length; $i++) {
+				$char = $match[1][$i];
+				if ($char === '(') {
+					$depth++;
+				} elseif ($char === ')') {
+					$depth--;
+				} elseif ($char === ',' && $depth === 0) {
+					$this->assertNull($split, $name . ' has more than two values');
+					$split = $i;
+				}
+			}
+			$this->assertNotNull($split, $name . ' has only one value');
+			$pairs[$name] = [trim(substr($match[1], 0, $split)), trim(substr($match[1], $split + 1))];
+		}
+		return $pairs;
 	}
 
 	/** @return array<string, string> custom property name => value */
@@ -323,53 +343,94 @@ class DefaultThemeTest extends TestCase
 		$this->assertMatchesRegularExpression('/(?<![\w-])color-scheme\s*:\s*light\s+dark\s*;/', $body);
 	}
 
-	public function testDarkBlockRedefinesAllRootColourProperties(): void
+	public function testSchemeChoiceSetsColorSchemeOnRoot(): void
 	{
 		$css = $this->readStylesheet();
-		[, , $rootBody] = $this->rootBlock($css);
-		[, , $darkBody] = $this->darkBlock($css);
-
-		$this->assertMatchesRegularExpression('/^\s*:root\s*\{/', $darkBody);
-		$root = $this->customProperties($rootBody);
-		$dark = $this->customProperties($darkBody);
-		$this->assertNotEmpty($root);
-		ksort($root);
-		ksort($dark);
-		$this->assertSame(array_keys($root), array_keys($dark));
-		foreach (['--color-bg', '--color-text', '--color-link'] as $name) {
-			$this->assertNotSame($root[$name], $dark[$name], $name);
+		foreach (['light', 'dark'] as $scheme) {
+			$block = $this->findBlock($css, '/(?<![\w-]):root\[data-theme="' . $scheme . '"\]\s*\{/');
+			$this->assertNotNull($block, $scheme . ' rule missing');
+			$this->assertMatchesRegularExpression('/^\s*color-scheme\s*:\s*' . $scheme . '\s*;\s*$/', $block[2]);
 		}
 	}
 
-	public function testLightValuesAreUnchanged(): void
+	public function testDeviceMediaBlockIsGone(): void
 	{
-		[, , $body] = $this->rootBlock($this->readStylesheet());
-		$root = $this->customProperties($body);
-
-		$this->assertSame('#fff', $root['--color-bg']);
-		$this->assertSame('#333', $root['--color-text']);
-		$this->assertSame('#0066cc', $root['--color-link']);
-		$this->assertSame('#666', $root['--color-muted']);
-		$this->assertSame('#f5f5f5', $root['--color-code-bg']);
-		$this->assertSame('#ddd', $root['--color-border']);
-		$this->assertSame('#eee', $root['--color-border-light']);
-		$this->assertSame('#f0f0f0', $root['--color-tag-bg']);
-		$this->assertSame('#555', $root['--color-tag-text']);
-		$this->assertSame('#999', $root['--color-footer']);
-		$this->assertSame('#1a1a1a', $root['--color-title']);
-		$this->assertSame('rgba(130, 180, 220, 0.15)', $root['--color-grid']);
+		$this->assertStringNotContainsString('prefers-color-scheme', $this->readStylesheet());
 	}
 
-	public function testNoLiteralColourOutsideCustomPropertyBlocks(): void
+	public function testEachColourPropertyIsDefinedOnceWithLightDark(): void
 	{
 		$css = $this->readStylesheet();
-		[$darkStart, $darkEnd] = $this->darkBlock($css);
-		$css = substr($css, 0, $darkStart) . substr($css, $darkEnd);
+		[, , $body] = $this->rootBlock($css);
+		$pairs = $this->lightDarkPairs($body);
+
+		$this->assertCount(20, $pairs);
+		foreach (array_keys($pairs) as $name) {
+			$this->assertStringStartsWith('--color-', $name);
+			$this->assertSame(1, preg_match_all('/' . preg_quote($name, '/') . '\s*:/', $css), $name);
+		}
+		foreach (['--color-bg', '--color-text', '--color-link'] as $name) {
+			$this->assertNotSame($pairs[$name][0], $pairs[$name][1], $name);
+		}
+	}
+
+	public function testLightAndDarkValuesAreUnchanged(): void
+	{
+		[, , $body] = $this->rootBlock($this->readStylesheet());
+
+		$this->assertSame([
+			'--color-bg' => ['#fff', '#121212'],
+			'--color-text' => ['#333', '#e0e0e0'],
+			'--color-link' => ['#0066cc', '#6cb4ff'],
+			'--color-muted' => ['#666', '#aaa'],
+			'--color-title' => ['#1a1a1a', '#f0f0f0'],
+			'--color-date' => ['#888', '#999'],
+			'--color-excerpt' => ['#555', '#bbb'],
+			'--color-footer' => ['#999', '#888'],
+			'--color-code-bg' => ['#f5f5f5', '#1e1e1e'],
+			'--color-border' => ['#ddd', '#444'],
+			'--color-border-light' => ['#eee', '#2a2a2a'],
+			'--color-tag-bg' => ['#f0f0f0', '#2a2a2a'],
+			'--color-tag-text' => ['#555', '#ccc'],
+			'--color-tag-hover-bg' => ['#0066cc', '#6cb4ff'],
+			'--color-tag-hover-text' => ['#fff', '#121212'],
+			'--color-grid' => ['rgba(130, 180, 220, 0.15)', 'rgba(130, 180, 220, 0.08)'],
+			'--color-mark-bg' => ['#fff3cd', '#665200'],
+			'--color-mark-text' => ['#000', '#fff'],
+			'--color-input-bg' => ['#fff', '#1e1e1e'],
+			'--color-input-text' => ['#000', '#e0e0e0'],
+		], $this->lightDarkPairs($body));
+	}
+
+	public function testNoLiteralColourOutsideRoot(): void
+	{
+		$css = $this->readStylesheet();
 		[$rootStart, $rootEnd] = $this->rootBlock($css);
 		$rest = substr($css, 0, $rootStart) . substr($css, $rootEnd);
 
 		$this->assertStringContainsString('var(--color-text)', $rest);
+		$this->assertStringNotContainsString('light-dark(', $rest);
 		$this->assertSame([], $this->literalColours($rest));
+	}
+
+	public function testToggleButtonStyle(): void
+	{
+		$css = $this->readStylesheet();
+		$button = $this->findBlock($css, '/#theme-toggle\s*\{/');
+		$this->assertNotNull($button);
+		$this->assertMatchesRegularExpression('/margin-left\s*:\s*auto/', $button[2]);
+		$this->assertMatchesRegularExpression('/border\s*:\s*0/', $button[2]);
+		$this->assertMatchesRegularExpression('/background\s*:\s*none/', $button[2]);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-muted\)/', $button[2]);
+		$this->assertDoesNotMatchRegularExpression('/display\s*:/', $button[2], 'display would override [hidden]');
+
+		$hover = $this->findBlock($css, '/#theme-toggle:hover\s*\{/');
+		$this->assertNotNull($hover);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-link\)/', $hover[2]);
+
+		$focus = $this->findBlock($css, '/#theme-toggle:focus-visible\s*\{/');
+		$this->assertNotNull($focus);
+		$this->assertMatchesRegularExpression('/outline\s*:[^;]*var\(--color-[\w-]+\)/', $focus[2]);
 	}
 
 	public function testColourCheckDetectsLiterals(): void
@@ -383,22 +444,21 @@ class DefaultThemeTest extends TestCase
 
 	public function testBodyTextAndLinksMeetContrastInBothSchemes(): void
 	{
-		$css = $this->readStylesheet();
-		[, , $rootBody] = $this->rootBlock($css);
-		[, , $darkBody] = $this->darkBlock($css);
+		[, , $rootBody] = $this->rootBlock($this->readStylesheet());
+		$pairs = $this->lightDarkPairs($rootBody);
 
-		foreach (['light' => $this->customProperties($rootBody), 'dark' => $this->customProperties($darkBody)] as $scheme => $p) {
+		foreach (['light' => 0, 'dark' => 1] as $scheme => $index) {
 			foreach (['--color-text', '--color-link'] as $name) {
 				$this->assertGreaterThanOrEqual(
 					4.5,
-					$this->contrast($p[$name], $p['--color-bg']),
+					$this->contrast($pairs[$name][$index], $pairs['--color-bg'][$index]),
 					$scheme . ' ' . $name . ' on --color-bg'
 				);
 			}
 		}
 	}
 
-	public function testRemarkThemeFollowsDeviceColourScheme(): void
+	public function testRemarkThemeFollowsShownColourScheme(): void
 	{
 		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
 		preg_match('#<script nonce="\{\{ config.csp_nonce \}\}">\s*var remark_config = \{.*?\};\s*</script>#s', $source, $match);
@@ -406,10 +466,66 @@ class DefaultThemeTest extends TestCase
 		$script = $match[0];
 
 		$this->assertDoesNotMatchRegularExpression('/theme\s*:\s*[\'"]light[\'"]\s*,/', $script);
-		$this->assertStringContainsString("matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'", $script);
+		$this->assertMatchesRegularExpression(
+			"/theme\\s*:\\s*document\\.documentElement\\.getAttribute\\('data-theme'\\)\\s*\\|\\|\\s*\\(window\\.matchMedia && "
+				. "window\\.matchMedia\\('\\(prefers-color-scheme: dark\\)'\\)\\.matches \\? 'dark' : 'light'\\),/",
+			$script
+		);
 		$this->assertStringNotContainsString('localStorage', $source);
 		$this->assertStringNotContainsString('sessionStorage', $source);
 		$this->assertStringNotContainsString('document.cookie', $source);
+	}
+
+	public function testHeaderHasOneHiddenColourSchemeButtonAfterNav(): void
+	{
+		$html = $this->renderBase(['config' => ['csp_nonce' => 'n0nce']]);
+		$header = substr($html, (int) strpos($html, '<header>'), (int) strpos($html, '</header>') - (int) strpos($html, '<header>'));
+
+		$this->assertSame(1, substr_count($html, '<button'));
+		$this->assertSame(1, preg_match('#<button ([^>]*)>(.*?)</button>#s', $header, $match));
+		$this->assertStringContainsString('type="button"', $match[1]);
+		$this->assertStringContainsString('aria-label="Switch colour scheme"', $match[1]);
+		$this->assertMatchesRegularExpression('/(?<![\w-])hidden(?![\w-])/', $match[1]);
+		// One drawn icon in the text colour, the same in both schemes; no text, no image file.
+		$this->assertSame(1, preg_match('#^<svg [^>]*aria-hidden="true"[^>]*>.*</svg>$#s', $match[2]));
+		$this->assertStringContainsString('currentColor', $match[2]);
+		$this->assertSame('', trim(strip_tags($match[2])));
+
+		$source = (string) file_get_contents(self::THEME_DIR . 'base.twig');
+		$this->assertGreaterThan(strpos($source, '{% include "partials/nav.twig" %}'), strpos($source, '<button'));
+		$this->assertLessThan(strpos($source, '</header>'), strpos($source, '<button'));
+	}
+
+	public function testHeadScriptAppliesStoredChoiceBeforeStylesheet(): void
+	{
+		$head = $this->renderHead(['config' => ['csp_nonce' => 'n0nce'], 'theme_url' => '/t']);
+
+		$this->assertSame(1, preg_match('#<script nonce="n0nce">(.*?)</script>#s', $head, $match, PREG_OFFSET_CAPTURE));
+		$this->assertLessThan(strpos($head, '<link rel="stylesheet" href="/t/style.css">'), $match[0][1]);
+		$script = $match[1][0];
+		$this->assertMatchesRegularExpression("/try\\s*\\{.*localStorage\\.getItem\\('theme'\\).*\\}\\s*catch/s", $script);
+		$this->assertStringContainsString("=== 'light'", $script);
+		$this->assertStringContainsString("=== 'dark'", $script);
+		$this->assertStringContainsString("document.documentElement.setAttribute('data-theme'", $script);
+		$this->assertStringNotContainsString('Content-Security-Policy', $head);
+	}
+
+	public function testToggleScriptSwitchesAndStoresScheme(): void
+	{
+		$html = $this->renderBase(['config' => ['csp_nonce' => 'n0nce']]);
+		$body = substr($html, (int) strpos($html, '<body>'));
+
+		$this->assertSame(1, preg_match('#</footer>\s*<script nonce="n0nce">(.*?)</script>\s*</body>#s', $body, $match));
+		$script = $match[1];
+		$this->assertStringContainsString("getElementById('theme-toggle')", $script);
+		$this->assertStringContainsString("addEventListener('click'", $script);
+		$this->assertStringContainsString("root.getAttribute('data-theme')", $script);
+		$this->assertStringContainsString("matchMedia('(prefers-color-scheme: dark)')", $script);
+		$this->assertStringContainsString("root.setAttribute('data-theme', scheme)", $script);
+		$this->assertMatchesRegularExpression("/try\\s*\\{\\s*localStorage\\.setItem\\('theme', scheme\\);\\s*\\}\\s*catch/", $script);
+		$this->assertStringContainsString('button.hidden = false', $script);
+		$this->assertMatchesRegularExpression('/if \(window\.REMARK42\) \{\s*window\.REMARK42\.changeTheme\(scheme\);/', $script);
+		$this->assertSame(0, preg_match('/<[^>]+\son[a-z]+=/i', $html), 'inline event handler attribute found');
 	}
 
 	public function testSearchInlineStyleUsesThemeProperties(): void

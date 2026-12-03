@@ -28,7 +28,8 @@
                 host: '{{ config.comments_url }}',
                 site_id: '{{ config.nextcloud_site }}',
                 url: window.location.origin + window.location.pathname,
-                theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+                theme: document.documentElement.getAttribute('data-theme')
+                    || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
                 locale: 'sv-SE'
             };
         </script>
