@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — saywebsolutions.com: the "Comments Are Live" page moved from `/comments` to the blog post `/blog/comments-are-live`. Its old address could never be opened, because the comment engine answers at `/comments`; the sitemap no longer lists that dead address
 - **2026-12-03** — Blog index in pages of 20 posts: `blog` shows the newest, `blog/page/2` and on the older ones, linked with "Newer posts" and "Older posts"; a page that doesn't exist answers `404`
 - **2026-12-03** — Dates are shown without the time (`2021-02-05`, was `2021-02-05 00:00 PST`): `date_format` in `appdata/config/config.yml` is now `%Y-%m-%d`
 - **2026-12-03** — Logo: a website's `assets/logo.png` is shown in the default theme's header, linked to the home page with the site title as `alt` text and the file's own `width` and `height`; the header may then be wider than the text column. Without the file the header is unchanged
