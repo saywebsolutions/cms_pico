@@ -74,7 +74,7 @@ class SitemapTest extends TestCase
 		$this->writeFile('content/blog/post.md', "---\nTitle: Post\nDate: 2026-12-01\n---\nPost\n");
 		$this->writeFile('content/_drafts/secret.md', "---\nTitle: Secret\n---\nSecret\n");
 		$this->writeFile('content/_partial.md', "---\nTitle: Partial\n---\nPartial\n");
-		$this->writeFile('content/unlisted.md', "---\nTitle: Unlisted\nHidden: true\n---\nUnlisted\n");
+		$this->writeFile('content/unlisted.md', "---\nTitle: Unlisted\nRobots: noindex\n---\nUnlisted\n");
 		$this->writeFile('content/404.md', "---\nTitle: Not found\n---\nNot found\n");
 		$this->writeFile('content/blog/404.md', "---\nTitle: Not found\n---\nNot found\n");
 		$this->writeFile('content/members.md', "---\nTitle: Members\naccess: staff\n---\nMembers\n");
@@ -253,7 +253,7 @@ class SitemapTest extends TestCase
 		], $entries);
 	}
 
-	public function testSitemapLeavesOutHiddenNotFoundAndRestrictedPages(): void
+	public function testSitemapLeavesOutUnderscoreNoindexNotFoundAndRestrictedPages(): void
 	{
 		$this->runPico('sitemap.xml');
 
@@ -367,11 +367,14 @@ class SitemapTest extends TestCase
 		$this->assertSame([
 			[ 'loc' => 'https://example.com/b', 'lastmod' => '2026-12-03' ],
 			[ 'loc' => 'https://example.com/a/sub', 'lastmod' => null ],
+			// "hidden" keeps a page out of the menu, not out of the sitemap (a home page often has it)
+			[ 'loc' => 'https://example.com/home', 'lastmod' => null ],
 		], $builder->getEntries([
 			'b' => [ 'id' => 'b', 'hidden' => false, 'time' => gmmktime(12, 0, 0, 12, 3, 2026), 'meta' => [] ],
 			'a/sub/index' => [ 'id' => 'a/sub/index', 'hidden' => false, 'time' => '', 'meta' => [] ],
 			'a/_x' => [ 'id' => 'a/_x', 'hidden' => false, 'meta' => [] ],
-			'hidden' => [ 'id' => 'hidden', 'hidden' => true, 'meta' => [] ],
+			'home' => [ 'id' => 'home', 'hidden' => true, 'meta' => [] ],
+			'noindex' => [ 'id' => 'noindex', 'hidden' => false, 'meta' => [ 'robots' => 'noindex, follow' ] ],
 			'x/404' => [ 'id' => 'x/404', 'hidden' => false, 'meta' => [] ],
 			'staff' => [ 'id' => 'staff', 'hidden' => false, 'meta' => [ 'access' => [ 'staff', 'private' ] ] ],
 		]));

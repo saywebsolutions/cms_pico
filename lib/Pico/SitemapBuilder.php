@@ -79,7 +79,7 @@ class SitemapBuilder
 	 */
 	private function isListed(string $id, array $page): bool
 	{
-		if (!empty($page['hidden']) || preg_match('/(?:^|\/)_/', $id)) {
+		if (preg_match('/(?:^|\/)_/', $id) || (stripos((string) ($page['meta']['robots'] ?? ''), 'noindex') !== false)) {
 			return false;
 		}
 
