@@ -40,7 +40,7 @@ body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
     line-height: 1.6;
     color: var(--color-text);
-    max-width: 800px;
+    max-width: 1000px;
     margin: 0 auto;
     padding: 2rem;
     background-color: var(--color-bg);
@@ -48,6 +48,15 @@ body {
         linear-gradient(var(--color-grid) 1px, transparent 1px),
         linear-gradient(90deg, var(--color-grid) 1px, transparent 1px);
     background-size: 20px 20px;
+}
+
+/* The text column: as wide as before the header could take a logo (800px body less its padding) */
+header,
+main,
+footer {
+    max-width: calc(800px - 4rem);
+    margin-left: auto;
+    margin-right: auto;
 }
 
 header {
@@ -69,6 +78,30 @@ header h1 a {
 
 header h1 a:hover {
     color: var(--color-link);
+}
+
+/* With a logo the header may be wider than the text column: logo, nav, language switch and toggle share a row */
+header.has-logo {
+    max-width: none;
+    column-gap: 1rem;
+    row-gap: 0.5rem;
+}
+
+header.has-logo h1 {
+    flex-basis: auto;
+    margin: 0;
+    line-height: 0;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* Half the height of the file (made for dense screens), proportions kept also when max-width shrinks it */
+header.has-logo h1 img {
+    display: block;
+    width: auto;
+    height: auto;
+    max-height: 48px;
+    max-width: 100%;
 }
 
 nav ul {

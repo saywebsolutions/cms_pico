@@ -89,8 +89,13 @@
     {% block head %}{% endblock %}
 </head>
 <body>
+    {%~ if logo_url and logo_width and logo_height %}
+    <header class="has-logo">
+        <h1><a href="{{ ""|link }}"><img src="{{ logo_url|e('html_attr') }}" alt="{{ site_title|e('html_attr') }}" width="{{ logo_width|e('html_attr') }}" height="{{ logo_height|e('html_attr') }}"></a></h1>
+    {%~ else %}
     <header>
         <h1><a href="{{ ""|link }}">{{ site_title }}</a></h1>
+    {%~ endif %}
         {% include "partials/nav.twig" %}
         {%- if lang_alternates|length > 1 %}
         <p class="lang-switch">

@@ -288,6 +288,136 @@ class DefaultThemeTest extends TestCase
 		);
 	}
 
+	private const LOGO = ['logo_url' => 'https://example.com/assets-abc/logo.png', 'logo_width' => 163, 'logo_height' => 96];
+
+	/**
+	 * @return string the header element as rendered, from its start tag up to its end tag
+	 */
+	private function headerElement(string $html): string
+	{
+		$this->assertSame(1, preg_match('#<header[ >].*?</header>#s', $html, $match));
+		return $match[0];
+	}
+
+	public function testHeaderHomeLinkShowsTheLogo(): void
+	{
+		$html = $this->renderPage('about', ['site_title' => 'My Site'] + self::LOGO);
+		$header = $this->headerElement($html);
+
+		$this->assertStringStartsWith('<header class="has-logo">', $header);
+		$this->assertSame(1, substr_count($html, '<h1'));
+		$this->assertSame(1, preg_match('#<h1>(.*?)</h1>#s', $header, $h1));
+		$this->assertSame(
+			'<a href="/"><img src="https&#x3A;&#x2F;&#x2F;example.com&#x2F;assets-abc&#x2F;logo.png" alt="My&#x20;Site"'
+				. ' width="163" height="96"></a>',
+			$h1[1]
+		);
+		// the image takes the place of the title text
+		$this->assertSame('', trim(strip_tags($h1[1])));
+		$this->assertStringNotContainsString('>My Site<', $header);
+		$this->assertSame(1, substr_count($html, '<img'));
+	}
+
+	public function testLogoNeedsUrlAndSize(): void
+	{
+		foreach (['logo_url', 'logo_width', 'logo_height'] as $missing) {
+			$html = $this->renderPage('about', ['site_title' => 'My Site', $missing => null] + self::LOGO);
+			$this->assertStringNotContainsString('<img', $html, $missing);
+			$this->assertStringContainsString('<h1><a href="/">My Site</a></h1>', $html, $missing);
+		}
+	}
+
+	public function testHeaderWithoutLogoIsUnchanged(): void
+	{
+		// the header as rendered before the logo, byte for byte
+		$expected = "<header>\n        <h1><a href=\"/\">My Site</a></h1>\n        <nav>\n    <ul>\n"
+			. "        <li><a href=\"/\">Home</a></li>\n"
+			. "        <li><a href=\"/blog\">Blog</a></li>\n"
+			. "        <li><a href=\"/blog/tags\">Tags</a></li>\n"
+			. "        <li><a href=\"/blog/search\">Search</a></li>\n"
+			. "    </ul>\n</nav>\n"
+			. "        <p class=\"lang-switch\"><span lang=\"en\" aria-current=\"true\">EN</span>"
+			. "<a href=\"&#x2F;fr&#x2F;about\" lang=\"fr\" hreflang=\"fr\">FR</a>"
+			. "<a href=\"&#x2F;es&#x2F;about\" lang=\"es\" hreflang=\"es\">ES</a></p>\n"
+			. "        <button type=\"button\" id=\"theme-toggle\" aria-label=\"Switch&#x20;colour&#x20;scheme\" hidden>"
+			. "<svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" aria-hidden=\"true\">"
+			. "<circle cx=\"8\" cy=\"8\" r=\"6.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/>"
+			. "<path d=\"M8 1.5a6.5 6.5 0 0 1 0 13z\" fill=\"currentColor\"/></svg></button>\n"
+			. "    </header>";
+		foreach ([[], ['logo_url' => null, 'logo_width' => null, 'logo_height' => null]] as $variables) {
+			$html = $this->renderPage('about', ['site_title' => 'My Site'] + $variables);
+			$header = $this->headerElement($html);
+
+			$this->assertSame($expected, $header);
+			$this->assertStringContainsString("<body>\n    " . $expected . "\n\n    <main>", $html);
+			$this->assertSame(1, substr_count($html, '<h1'));
+			$this->assertStringNotContainsString('<img', $html);
+			$this->assertStringNotContainsString('has-logo', $html);
+		}
+	}
+
+	public function testLogoAttributesAreEscaped(): void
+	{
+		$html = $this->renderPage('about', [
+			'site_title' => 'A "B" <C> & D',
+			'logo_url' => 'https://example.com/"><script>alert(1)</script>',
+			'logo_width' => '163" onload="x',
+			'logo_height' => "96' onerror='y",
+		]);
+		$header = $this->headerElement($html);
+
+		$this->assertSame(1, preg_match('#<h1><a href="/"><img ([^>]*)></a></h1>#', $header, $match));
+		$this->assertSame(
+			'src="https&#x3A;&#x2F;&#x2F;example.com&#x2F;&quot;&gt;&lt;script&gt;alert&#x28;1&#x29;&lt;&#x2F;script&gt;"'
+				. ' alt="A&#x20;&quot;B&quot;&#x20;&lt;C&gt;&#x20;&amp;&#x20;D"'
+				. ' width="163&quot;&#x20;onload&#x3D;&quot;x" height="96&#x27;&#x20;onerror&#x3D;&#x27;y"',
+			$match[1]
+		);
+		$this->assertStringNotContainsString('<script>alert', $html);
+		$this->assertSame(0, preg_match('/<[^>]+\son[a-z]+=/i', $html), 'inline event handler attribute found');
+	}
+
+	public function testLogoStyleKeepsProportionsWithoutFilter(): void
+	{
+		$css = $this->readStylesheet();
+		$img = $this->findBlock($css, '/header\.has-logo h1 img\s*\{/');
+		$this->assertNotNull($img);
+		$this->assertMatchesRegularExpression('/max-height\s*:\s*48px/', $img[2]);
+		$this->assertMatchesRegularExpression('/(?<![\w-])width\s*:\s*auto/', $img[2]);
+		$this->assertMatchesRegularExpression('/(?<![\w-])height\s*:\s*auto/', $img[2]);
+		$this->assertMatchesRegularExpression('/max-width\s*:\s*100%/', $img[2]);
+		$this->assertStringNotContainsString('filter', $css);
+		$this->assertStringNotContainsString('logo', (string) preg_replace('/header\.has-logo/', '', $css), 'no second logo file or scheme variant');
+	}
+
+	public function testOnlyTheHeaderWithLogoIsWiderThanTheTextColumn(): void
+	{
+		$css = $this->readStylesheet();
+		$body = $this->findBlock($css, '/(?<![\w.-])body\s*\{/');
+		$this->assertMatchesRegularExpression('/max-width\s*:\s*1000px/', $body[2]);
+		// header, main and footer keep the text column of before (800px body less its 2rem padding on each side)
+		$this->assertMatchesRegularExpression('/padding\s*:\s*2rem\s*;/', $body[2]);
+		$column = $this->findBlock($css, '/(?<![\w.-])header,\s*main,\s*footer\s*\{/');
+		$this->assertNotNull($column);
+		$this->assertMatchesRegularExpression('/max-width\s*:\s*calc\(800px - 4rem\)/', $column[2]);
+		$this->assertMatchesRegularExpression('/margin-left\s*:\s*auto/', $column[2]);
+		$this->assertMatchesRegularExpression('/margin-right\s*:\s*auto/', $column[2]);
+
+		$header = $this->findBlock($css, '/header\.has-logo\s*\{/');
+		$this->assertNotNull($header);
+		$this->assertMatchesRegularExpression('/max-width\s*:\s*none/', $header[2]);
+		$plain = $this->findBlock($css, '/(?<![\w.-])header\s*\{/');
+		$this->assertMatchesRegularExpression('/flex-wrap\s*:\s*wrap/', $plain[2], 'the header wraps on a phone');
+		$this->assertMatchesRegularExpression('/margin-bottom\s*:\s*2rem/', $plain[2]);
+
+		// the logo shares the row: the title's own row is only for the header without a logo
+		$h1 = $this->findBlock($css, '/header\.has-logo h1\s*\{/');
+		$this->assertNotNull($h1);
+		$this->assertMatchesRegularExpression('/flex-basis\s*:\s*auto/', $h1[2]);
+		$this->assertMatchesRegularExpression('/min-width\s*:\s*0/', $h1[2]);
+		$this->assertMatchesRegularExpression('/max-width\s*:\s*100%/', $h1[2]);
+	}
+
 	private const NAMED_COLOURS = [
 		'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond',
 		'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue',

@@ -111,6 +111,12 @@ class Pico extends PicoCore
 	];
 
 	/**
+	 * @var string logo file name in the top level of the website's assets folder; PNG only (no SVG, see
+	 *             FAVICON_FILES)
+	 */
+	private const LOGO_FILE = 'logo.png';
+
+	/**
 	 * Pico constructor.
 	 *
 	 * @param string $rootDir
@@ -345,10 +351,45 @@ class Pico extends PicoCore
 	}
 
 	/**
+	 * Returns the URL and pixel size of the website's logo, i.e. a readable, valid logo.png in the top level of
+	 * the website's assets folder; all null without one (or if the file isn't a PNG whose size can be read).
+	 *
+	 * @return array{logo_url: string|null, logo_width: int|null, logo_height: int|null}
+	 */
+	private function getLogoVariables(): array
+	{
+		$none = [ 'logo_url' => null, 'logo_width' => null, 'logo_height' => null ];
+
+		$assetsDir = (string) $this->getConfig('assets_dir');
+		if ($assetsDir === '') {
+			return $none;
+		}
+
+		$logoPath = rtrim($assetsDir, '/') . '/' . self::LOGO_FILE;
+		if (!is_file($logoPath) || !is_readable($logoPath)) {
+			return $none;
+		}
+
+		$imageSize = @getimagesize($logoPath);
+		if (!is_array($imageSize) || (($imageSize[2] ?? null) !== IMAGETYPE_PNG)
+			|| ((int) $imageSize[0] <= 0) || ((int) $imageSize[1] <= 0)
+		) {
+			return $none;
+		}
+
+		return [
+			'logo_url' => rtrim((string) $this->getConfig('assets_url'), '/') . '/' . self::LOGO_FILE,
+			'logo_width' => (int) $imageSize[0],
+			'logo_height' => (int) $imageSize[1],
+		];
+	}
+
+	/**
 	 * Adds the canonical URL of the current page and of the website's feed to the template variables, the
 	 * status of an unpublished page its owner previews (page_status, see getPageStatus(); else null), and the
 	 * URL and content type of the website's icon (favicon_url, favicon_type; null without an icon), i.e. the first
-	 * of favicon.png and favicon.ico in the website's assets folder.
+	 * of favicon.png and favicon.ico in the website's assets folder, and the URL and pixel size of the website's
+	 * logo (logo_url, logo_width, logo_height; see getLogoVariables()).
 	 *
 	 * @return array template variables
 	 */
@@ -367,6 +408,8 @@ class Pico extends PicoCore
 				break;
 			}
 		}
+
+		$twigVariables = array_merge($twigVariables, $this->getLogoVariables());
 
 		if ($this->website !== null) {
 			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;
