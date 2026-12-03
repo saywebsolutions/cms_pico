@@ -87,15 +87,19 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **First-class custom domain mapping** — `custom_domains` app setting maps domains to websites; requests through the `pico_proxy` routes get domain-root URLs, the reverse proxy is a dumb pass-through (no body rewriting, gzip intact). Follow-up: admin settings UI
 
 - [ ] **RSS/Atom feed** — generate a feed from blog posts (template-driven, like `blog-index`)
-- [ ] **SEO meta** — OpenGraph/Twitter card tags, canonical URLs, meta descriptions from front matter
-- [ ] **Sitemap.xml** — auto-generated from published pages
+- [x] **SEO meta** — OpenGraph/Twitter card tags, canonical URLs, meta descriptions from front matter. No `og:image` yet: pages have no image field
+- [ ] **Structured data** — `BlogPosting` JSON-LD and a `<time>` element on posts
+- [ ] **Sitemap.xml and robots.txt** — sitemap auto-generated from published pages, robots.txt pointing to it
 - [x] **Tags/categories** — front matter tags, tag archive pages (`blog-tag`/`blog-tags` templates), tag links on posts
 - [ ] **Pagination** — paginate the blog index beyond N posts
 - [ ] **Drafts & scheduling** — hide `draft: true` and future-dated posts from index and search
 
 ### Phase 2 — Theme & content polish
 
-- [ ] **Dark mode** — `prefers-color-scheme` support in the default theme
+- [x] **Dark mode** — `prefers-color-scheme` support in the default theme (no toggle; the device's setting decides). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
+- [ ] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
+- [ ] **Favicon** — the default theme links one; today `/favicon.ico` is a 404
+- [ ] **Post navigation** — previous/next links and related posts by shared tag
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
 - [ ] **Comment counts** — show Remark42 comment counts on the blog index
 - [ ] **Search improvements** — pre-built lunr index instead of client-side build on every page load
@@ -114,6 +118,18 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [ ] **2.0.0 stable** — finalize the `2.0.0-beta.1` line with a proper changelog
 - [ ] **Distribution** — publish releases (GitHub releases with prebuilt tarball; evaluate App Store listing vs. coordinating with upstream)
 - [ ] **Nextcloud version tracking** — keep pace with new major Nextcloud releases
+
+## Changelog
+
+What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
+
+- **2026-12-03** — Dark mode in the default theme
+- **2026-12-02** — Open Graph and Twitter card tags on every page
+- **2026-12-02** — A page can switch its comments off with `comments: false`
+- **2026-12-02** — `page_cache_salt` setting to flush the whole page cache
+- **2026-12-02** — Canonical link tag on every page
+- **2026-07-14** — Page cache for anonymous visitors; one layout for all templates of the default theme
+- **2026-07-02** — Custom domain mapping (`custom_domains`); tag archive pages and tag links
 
 ## saywebsolutions.com home page (landing page plan)
 
