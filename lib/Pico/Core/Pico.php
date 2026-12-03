@@ -1489,7 +1489,11 @@ class Pico
                 // workaround for issue #336
                 // Symfony YAML interprets ISO-8601 datetime strings and returns timestamps instead of the string
                 // this behavior conforms to the YAML standard, i.e. this is no bug of Symfony YAML
-                if (is_int($meta['date'])) {
+                if (is_int($meta['date']) && $this->isRawDateOnly($rawMetaMatches[3], $headers)) {
+                    // a date-only value (e.g. `2021-02-05`) is parsed as midnight UTC; it means that calendar day
+                    // in the website's timezone, so treat it like a quoted date
+                    $meta['date'] = gmdate('Y-m-d', $meta['date']);
+                } elseif (is_int($meta['date'])) {
                     $meta['time'] = $meta['date'];
                     $meta['date'] = '';
                 }
@@ -1523,6 +1527,36 @@ class Pico
         }
 
         return $meta;
+    }
+
+    /**
+     * Checks whether the raw YAML meta data sets the `date` meta header to a
+     * plain date without a time of day (e.g. `Date: 2021-02-05`)
+     *
+     * Symfony YAML turns such a value into a timestamp of midnight UTC, just
+     * like an explicit `2021-02-05T00:00:00Z`; only the raw value tells them
+     * apart.
+     *
+     * @param string   $rawMeta raw YAML meta data
+     * @param string[] $headers known meta headers
+     *
+     * @return bool TRUE if the date is written without a time of day
+     */
+    protected function isRawDateOnly($rawMeta, array $headers)
+    {
+        $names = array('date');
+        foreach ($headers as $name => $key) {
+            if ($key === 'date') {
+                $names[] = (string) $name;
+            }
+        }
+
+        $namesPattern = implode('|', array_map(function ($name) {
+            return preg_quote($name, '/');
+        }, array_unique($names)));
+
+        $pattern = '/^(?:' . $namesPattern . ')[ \t]*:[ \t]+[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[ \t]*(?:#.*)?\r?$/m';
+        return (bool) preg_match($pattern, $rawMeta);
     }
 
     /**

@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — A post dated without a time of day (`Date: 2021-02-05`) shows that day in the website's timezone, also west of UTC, instead of the previous day or an invented time of day
 - **2026-12-03** — Blog posts in the default theme carry `BlogPosting` structured data (JSON-LD) and show their date as a `<time datetime>` element, also in the blog list
 - **2026-12-03** — Sitemap: pages with `Hidden: true` (such as the home page) are listed; pages with `Robots: noindex` are not
 - **2026-12-03** — `sitemap.xml` and `robots.txt` for every website, built from the published pages
