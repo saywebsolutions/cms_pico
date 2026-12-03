@@ -35,6 +35,8 @@ use OCA\CMSPico\Files\NodeInterface;
 use OCA\CMSPico\Model\Website;
 use OCA\CMSPico\Model\WebsiteRequest;
 use OCA\CMSPico\Pico\Core\Pico as PicoCore;
+use OCA\CMSPico\Pico\FeedBuilder;
+use OCA\CMSPico\Pico\PublicPages;
 use OCA\CMSPico\Pico\SitemapBuilder;
 use OCA\CMSPico\Service\PicoService;
 use OCP\Files\InvalidPathException;
@@ -74,15 +76,6 @@ class Pico extends PicoCore
 	private ?WebsiteRequest $websiteRequest = null;
 
 	private ?Website $website = null;
-
-	/**
-	 * Documents every website has at its root unless the content brings its own page:
-	 * page ID => [ twig template shipped with the app, response content type ]
-	 */
-	private const BUILTIN_DOCUMENTS = [
-		'sitemap.xml' => [ '@cms_pico/sitemap.xml.twig', 'application/xml; charset=utf-8' ],
-		'robots.txt' => [ '@cms_pico/robots.txt.twig', 'text/plain; charset=utf-8' ],
-	];
 
 	/** @var string twig namespace of the templates shipped with the app */
 	private const TWIG_NAMESPACE = 'cms_pico';
@@ -161,7 +154,7 @@ class Pico extends PicoCore
 	}
 
 	/**
-	 * Adds the canonical URL of the current page to the template variables.
+	 * Adds the canonical URL of the current page and of the website's feed to the template variables.
 	 *
 	 * @return array template variables
 	 */
@@ -172,12 +165,23 @@ class Pico extends PicoCore
 		if ($this->website !== null) {
 			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;
 			$twigVariables['canonical_url'] = $this->website->getCanonicalUrl($page);
+			$twigVariables['feed_url'] = $this->website->getCanonicalUrl('feed');
 
 			if ($this->builtinDocument !== null) {
 				$twigVariables['sitemap_url'] = $this->website->getCanonicalUrl('sitemap.xml');
 				$twigVariables['sitemap_entries'] = ($this->builtinDocument === 'sitemap.xml')
 					? (new SitemapBuilder($this->website))->getEntries($this->getPages() ?? [])
 					: [];
+
+				if ($this->builtinDocument === 'feed') {
+					$author = $this->getConfig('author');
+					$author = is_string($author) ? trim($author) : '';
+					$twigVariables['feed'] = (new FeedBuilder($this->website))->getFeed(
+						$this->getPages() ?? [],
+						(string) $this->getConfig('site_title'),
+						($author !== '') ? $author : null
+					);
+				}
 			}
 		}
 
@@ -192,7 +196,7 @@ class Pico extends PicoCore
 	protected function getTwigTemplate()
 	{
 		if ($this->builtinDocument !== null) {
-			return self::BUILTIN_DOCUMENTS[$this->builtinDocument][0];
+			return PublicPages::BUILTIN_DOCUMENTS[$this->builtinDocument][0];
 		}
 
 		return parent::getTwigTemplate();
@@ -227,7 +231,7 @@ class Pico extends PicoCore
 	}
 
 	/**
-	 * Serves the built-in sitemap.xml and robots.txt if the website's content has no such page.
+	 * Serves the built-in sitemap.xml, robots.txt and Atom feed (`feed`) if the website's content has no such page.
 	 *
 	 * Pico takes its 404 path for these requests; instead of the 404 page, an empty page is
 	 * loaded and the document is rendered with the app's template.
@@ -241,7 +245,7 @@ class Pico extends PicoCore
 		$contentDir = $this->getConfig('content_dir');
 		$contentExt = $this->getConfig('content_ext');
 
-		foreach (self::BUILTIN_DOCUMENTS as $document => $_) {
+		foreach (PublicPages::BUILTIN_DOCUMENTS as $document => $_) {
 			if ($file === $contentDir . $document . $contentExt) {
 				$this->builtinDocument = $document;
 				return "---\n---\n";
@@ -283,7 +287,7 @@ class Pico extends PicoCore
 	public function getResponseContentType(): string
 	{
 		if ($this->builtinDocument !== null) {
-			return self::BUILTIN_DOCUMENTS[$this->builtinDocument][1];
+			return PublicPages::BUILTIN_DOCUMENTS[$this->builtinDocument][1];
 		}
 
 		return self::HTML_CONTENT_TYPE;

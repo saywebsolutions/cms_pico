@@ -218,6 +218,28 @@ class DefaultThemeTest extends TestCase
 		}
 	}
 
+	public function testHeadAnnouncesTheAtomFeed(): void
+	{
+		$head = $this->renderHead(['site_title' => 'My Site', 'feed_url' => 'https://example.com/feed']);
+
+		$this->assertSame(1, substr_count($head, 'type="application/atom+xml"'));
+		$this->assertStringContainsString(
+			'<link rel="alternate" type="application/atom+xml" title="My&#x20;Site" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;feed">',
+			$head
+		);
+	}
+
+	public function testFeedLinkIsEscapedAndOmittedWithoutFeedUrl(): void
+	{
+		$head = $this->renderHead(['site_title' => '"><script>&', 'feed_url' => 'https://example.com/"feed']);
+		$this->assertStringContainsString(
+			'title="&quot;&gt;&lt;script&gt;&amp;" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;&quot;feed">',
+			$head
+		);
+
+		$this->assertStringNotContainsString('application/atom+xml', $this->renderHead(['site_title' => 'My Site']));
+	}
+
 	private const NAMED_COLOURS = [
 		'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond',
 		'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue',

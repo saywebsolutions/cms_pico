@@ -90,7 +90,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **Page caching** — rendered pages of public websites are cached for anonymous visitors (distributed cache, e.g. Redis). Keys embed the website folder etag and all render-relevant settings, so entries self-invalidate on content/theme/config changes; per-request CSP nonces are re-substituted on every hit. Disable with `occ config:app:set cms_pico page_cache --value=0`; flush everything at once by setting `page_cache_salt` to any new value (it is part of every cache key), e.g. `occ config:app:set cms_pico page_cache_salt --value="$(date +%s)"`. Cold-cache render is still slow (~seconds) — warm the cache after big content changes by sweeping your URLs
 - [x] **First-class custom domain mapping** — `custom_domains` app setting maps domains to websites; requests through the `pico_proxy` routes get domain-root URLs, the reverse proxy is a dumb pass-through (no body rewriting, gzip intact). Follow-up: admin settings UI
 
-- [ ] **RSS/Atom feed** — generate a feed from blog posts (template-driven, like `blog-index`)
+- [x] **RSS/Atom feed** — every website serves an Atom feed at `/feed`, linked from each page's head (`<link rel="alternate" type="application/atom+xml">` in the default theme; other themes can use the `feed_url` twig variable). It lists the 20 newest posts (pages with a date), newest first, with canonical (custom-domain) URLs and the description as summary, leaving out what the sitemap leaves out; rendered with the app's own template under any theme and cached like pages. A `feed.md` in the content replaces it
 - [x] **SEO meta** — OpenGraph/Twitter card tags, canonical URLs, meta descriptions from front matter. No `og:image` yet: pages have no image field
 - [x] **Structured data** — `BlogPosting` JSON-LD and a `<time>` element on posts
 - [x] **Sitemap.xml and robots.txt** — sitemap auto-generated from published pages, robots.txt pointing to it. Every website answers `/sitemap.xml` and `/robots.txt` from Pico's page list with the app's own templates (any theme), with canonical (custom-domain) URLs, leaving out `_`-prefixed, `Robots: noindex`, 404 and access-restricted pages (`Hidden: true` only keeps a page out of the menu); a `sitemap.xml.md` or `robots.txt.md` in the content replaces the built-in one
@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Atom feed of the 20 newest posts at `/feed` for every website, announced in the head of every page
 - **2026-12-03** — A post dated without a time of day (`Date: 2021-02-05`) shows that day in the website's timezone, also west of UTC, instead of the previous day or an invented time of day
 - **2026-12-03** — Blog posts in the default theme carry `BlogPosting` structured data (JSON-LD) and show their date as a `<time datetime>` element, also in the blog list
 - **2026-12-03** — Sitemap: pages with `Hidden: true` (such as the home page) are listed; pages with `Robots: noindex` are not

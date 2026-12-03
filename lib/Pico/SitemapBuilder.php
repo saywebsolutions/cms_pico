@@ -32,9 +32,6 @@ use OCA\CMSPico\Model\Website;
  */
 class SitemapBuilder
 {
-	/** @var string[] page IDs of the documents built in for every website */
-	private const BUILTIN_DOCUMENTS = [ 'sitemap.xml', 'robots.txt' ];
-
 	private Website $website;
 
 	public function __construct(Website $website)
@@ -55,7 +52,7 @@ class SitemapBuilder
 		foreach ($pages as $id => $page) {
 			$id = (string) ($page['id'] ?? $id);
 
-			if (!$this->isListed($id, $page)) {
+			if (!PublicPages::isListed($id, $page)) {
 				continue;
 			}
 
@@ -67,58 +64,5 @@ class SitemapBuilder
 		}
 
 		return $entries;
-	}
-
-	/**
-	 * Returns whether a page belongs into the sitemap.
-	 *
-	 * @param string $id
-	 * @param array  $page
-	 *
-	 * @return bool
-	 */
-	private function isListed(string $id, array $page): bool
-	{
-		if (preg_match('/(?:^|\/)_/', $id) || (stripos((string) ($page['meta']['robots'] ?? ''), 'noindex') !== false)) {
-			return false;
-		}
-
-		if (($id === '404') || (substr($id, -4) === '/404')) {
-			return false;
-		}
-
-		if (in_array($id, self::BUILTIN_DOCUMENTS, true)) {
-			return false;
-		}
-
-		return $this->isPublic($page['meta']['access'] ?? null);
-	}
-
-	/**
-	 * Returns whether a page's access meta lets anonymous visitors in.
-	 *
-	 * Mirrors the rule of WebsiteRequest::assertViewerAccess() for visitors without login.
-	 *
-	 * @param mixed $access
-	 *
-	 * @return bool
-	 */
-	private function isPublic($access): bool
-	{
-		if (empty($access)) {
-			return true;
-		}
-
-		if (!is_array($access)) {
-			$access = explode(',', (string) $access);
-		}
-
-		foreach ($access as $group) {
-			if (is_string($group) && (trim($group) === 'public')) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 }
