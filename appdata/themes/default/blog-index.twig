@@ -3,11 +3,27 @@
 {% block content %}
     <h1>{{ meta.title }}</h1>
 
+    {#- The dated posts of the blog, newest first, in pages of blog_posts_per_page; page N >= 2 is at blog/page/N -#}
+    {%- set posts = pages("blog")|sort_by("time")|reverse|filter(p => p.meta.date) -%}
+    {%- set per_page = blog_posts_per_page|default(20) -%}
+    {%- set page_number = blog_page|default(1) -%}
+    {%- set page_count = (posts|length / per_page)|round(0, 'ceil') %}
+
     <section class="blog-posts">
-    {% for page in pages("blog")|sort_by("time")|reverse %}
-        {% if page.meta.date %}
+    {% for page in posts|slice((page_number - 1) * per_page, per_page) %}
         {% include "partials/post-item.twig" %}
-        {% endif %}
     {% endfor %}
     </section>
+    {%~ if page_count > 1 %}
+
+    <nav class="pagination" aria-label="{{ lang_texts.pagination|e('html_attr') }}">
+        {%~ if page_number > 1 %}
+        <a class="pagination-newer" href="{{ (page_number == 2 ? 'blog' : 'blog/page/' ~ (page_number - 1))|link }}" rel="prev">{{ lang_texts.newer_posts }}</a>
+        {%~ endif %}
+        <span class="pagination-position">{{ lang_texts.page_of|format(page_number, page_count) }}</span>
+        {%~ if page_number < page_count %}
+        <a class="pagination-older" href="{{ ('blog/page/' ~ (page_number + 1))|link }}" rel="next">{{ lang_texts.older_posts }}</a>
+        {%~ endif %}
+    </nav>
+    {%~ endif %}
 {% endblock %}

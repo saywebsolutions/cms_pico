@@ -276,6 +276,25 @@ class PageCacheServiceTest extends TestCase
 		$this->assertNull($service->get('test_site', 'c', null, false));
 	}
 
+	public function testPagesOfTheBlogIndexNeverShareAnEntry(): void
+	{
+		$service = $this->createPageCacheService();
+
+		foreach ([ false, true ] as $proxyRequest) {
+			// a cached page 2 is no hit for page 1
+			$service->set('test_site', 'blog/page/2', null, $proxyRequest, '<html>page 2</html>', false);
+			$this->assertNull($service->get('test_site', 'blog', null, $proxyRequest));
+
+			// and a cached page 1 none for page 2 or 3
+			$service->set('test_site', 'blog', null, $proxyRequest, '<html>page 1</html>', false);
+			$this->assertSame('<html>page 1</html>', $service->get('test_site', 'blog', null, $proxyRequest)['html']);
+			$this->assertSame('<html>page 2</html>', $service->get('test_site', 'blog/page/2', null, $proxyRequest)['html']);
+			$this->assertNull($service->get('test_site', 'blog/page/3', null, $proxyRequest));
+		}
+
+		$this->assertCount(4, $this->cacheData);
+	}
+
 	public function testCustomDomainChangeInvalidates(): void
 	{
 		// the canonical URL depends on the custom domains, so cached pages must not outlive a change

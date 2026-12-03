@@ -97,7 +97,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **Tags/categories** — front matter tags, tag archive pages (`blog-tag`/`blog-tags` templates), tag links on posts
 - [x] **No stale "not found" in the page cache** — a page requested just before it was published stayed a cached 404 until the cache was flushed (seen 2026-12-03 with `/fr`; the cache key was computed again after rendering, so a page rendered from the old content was stored under the new content's etag)
 - [x] **No 500 when a content file is locked** — under many parallel renders Nextcloud sometimes refuses the short read lock on a content file (`LockedException`; seen 2026-12-03 while a crawler requested many pages at once). The render is now tried again a few times (about a second in all); if the file is still locked, the answer is `503` with `Retry-After` instead of `500`, and nothing goes into the page cache
-- [ ] **Pagination** — paginate the blog index beyond N posts
+- [x] **Pagination** — the default theme's blog index (`blog`, template `blog-index`) shows 20 dated posts per page, newest first; page 2 and on are at `blog/page/2`, … (also behind a custom domain), each with its own canonical URL, and link each other with "Newer posts", "Page X of Y" and "Older posts". With 20 posts or fewer nothing changes. Page numbers that don't exist (`0`, `1`, beyond the last, `02`, text) answer `404`; a real `blog/page/N.md` wins; the sitemap lists the blog index once
 - [x] **Drafts & scheduling** — put `Draft: true` in a page's front matter to keep it unpublished, or give it a future `Date` (website's timezone; a date alone means 00:00) to publish it then. Unpublished pages are left out of the blog index, tags, search, sitemap and feed and answer `404` to visitors; the website's owner, logged in, sees them with a "Draft" or "Scheduled for …" note. Cached pages expire when the next scheduled page is due
 
 ### Phase 2 — Theme & content polish
@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Blog index in pages of 20 posts: `blog` shows the newest, `blog/page/2` and on the older ones, linked with "Newer posts" and "Older posts"; a page that doesn't exist answers `404`
 - **2026-12-03** — Dates are shown without the time (`2021-02-05`, was `2021-02-05 00:00 PST`): `date_format` in `appdata/config/config.yml` is now `%Y-%m-%d`
 - **2026-12-03** — Logo: a website's `assets/logo.png` is shown in the default theme's header, linked to the home page with the site title as `alt` text and the file's own `width` and `height`; the header may then be wider than the text column. Without the file the header is unchanged
 - **2026-12-03** — Post navigation: at the end of a post the default theme links the next newer and next older post by title and up to three related posts that share the most tags (newer first among equals), only published posts a visitor may see, in the post's own language

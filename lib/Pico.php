@@ -116,6 +116,21 @@ class Pico extends PicoCore
 	 */
 	private const LOGO_FILE = 'logo.png';
 
+	/** @var string page ID of the paginated blog index; page N >= 2 is served at BLOG_INDEX/page/N */
+	public const BLOG_INDEX = 'blog';
+
+	/** @var int number of posts on a page of the blog index */
+	public const BLOG_POSTS_PER_PAGE = 20;
+
+	/** @var string template of the paginated blog index */
+	private const BLOG_INDEX_TEMPLATE = 'blog-index';
+
+	/** @var int|null page number requested at the blog index's virtual address blog/page/N, not yet validated */
+	private ?int $blogPageCandidate = null;
+
+	/** @var int|null page number of the blog index served at its virtual address blog/page/N (N >= 2), if any */
+	private ?int $blogPage = null;
+
 	/**
 	 * Pico constructor.
 	 *
@@ -297,6 +312,74 @@ class Pico extends PicoCore
 	}
 
 	/**
+	 * Serves a page N >= 2 of the blog index at its virtual address blog/page/N, provided that the blog index
+	 * exists, uses the blog-index template and has that many pages; otherwise the request stays a 404.
+	 */
+	protected function buildPageTree()
+	{
+		parent::buildPageTree();
+
+		$this->resolveBlogPage();
+	}
+
+	/**
+	 * Validates the requested page of the blog index (see load404Content()) and, if it exists, makes the blog
+	 * index the current page instead of the 404 page.
+	 */
+	private function resolveBlogPage(): void
+	{
+		$candidate = $this->blogPageCandidate;
+		$this->blogPageCandidate = null;
+		if (($candidate === null) || !$this->is404Content) {
+			return;
+		}
+
+		$blogPage = $this->pageTree['/'][self::BLOG_INDEX]['page'] ?? null;
+		if (!is_array($blogPage) || (($blogPage['meta']['template'] ?? null) !== self::BLOG_INDEX_TEMPLATE)) {
+			return;
+		}
+
+		// the posts the blog-index template lists: pages("blog") with a date
+		$postCount = 0;
+		foreach ($this->pageTree[self::BLOG_INDEX] ?? [] as $node) {
+			if (isset($node['page']) && !empty($node['page']['meta']['date'])) {
+				$postCount++;
+			}
+		}
+
+		$lastPage = max(1, (int) ceil($postCount / self::BLOG_POSTS_PER_PAGE));
+		if ($candidate > $lastPage) {
+			return;
+		}
+
+		$this->rawContent = $blogPage['raw_content'];
+		$this->meta = $blogPage['meta'];
+		$this->content = $this->parseFileContent($this->prepareFileContent($this->rawContent, $this->meta));
+		$this->is404Content = false;
+
+		// the page's siblings are references into the page list: unset them before overwriting, else the
+		// neighbouring pages themselves would be replaced by null
+		unset($blogPage['previous_page'], $blogPage['next_page']);
+		$this->currentPage = $blogPage;
+		$this->currentPage['previous_page'] = null;
+		$this->currentPage['next_page'] = null;
+		$this->previousPage = null;
+		$this->nextPage = null;
+
+		$this->blogPage = $candidate;
+	}
+
+	/**
+	 * Returns the page number of the blog index served at its virtual address blog/page/N (N >= 2), or null.
+	 *
+	 * @return int|null
+	 */
+	public function getBlogPage(): ?int
+	{
+		return $this->blogPage;
+	}
+
+	/**
 	 * Returns the earliest time a page of the website dated in the future gets published, or null.
 	 *
 	 * @return int|null timestamp
@@ -389,7 +472,9 @@ class Pico extends PicoCore
 	 * status of an unpublished page its owner previews (page_status, see getPageStatus(); else null), and the
 	 * URL and content type of the website's icon (favicon_url, favicon_type; null without an icon), i.e. the first
 	 * of favicon.png and favicon.ico in the website's assets folder, and the URL and pixel size of the website's
-	 * logo (logo_url, logo_width, logo_height; see getLogoVariables()).
+	 * logo (logo_url, logo_width, logo_height; see getLogoVariables()), and the page of the blog index to show
+	 * (blog_page, 1 unless served at blog/page/N, whose canonical URL is then that address) with the number of
+	 * posts per page (blog_posts_per_page).
 	 *
 	 * @return array template variables
 	 */
@@ -411,8 +496,13 @@ class Pico extends PicoCore
 
 		$twigVariables = array_merge($twigVariables, $this->getLogoVariables());
 
+		$twigVariables['blog_page'] = $this->blogPage ?? 1;
+		$twigVariables['blog_posts_per_page'] = self::BLOG_POSTS_PER_PAGE;
+
 		if ($this->website !== null) {
-			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;
+			$page = ($this->blogPage !== null)
+				? self::BLOG_INDEX . '/page/' . $this->blogPage
+				: ($this->currentPage['id'] ?? (string) $this->requestUrl);
 			$twigVariables['canonical_url'] = $this->website->getCanonicalUrl($page);
 			$twigVariables['feed_url'] = $this->website->getCanonicalUrl('feed');
 
@@ -482,6 +572,7 @@ class Pico extends PicoCore
 
 	/**
 	 * Serves the built-in sitemap.xml, robots.txt and Atom feed (`feed`) if the website's content has no such page.
+	 * Records a request of a page of the blog index (blog/page/N) without such a content file, see buildPageTree().
 	 *
 	 * Pico takes its 404 path for these requests; instead of the 404 page, an empty page is
 	 * loaded and the document is rendered with the app's template.
@@ -499,6 +590,17 @@ class Pico extends PicoCore
 			if ($file === $contentDir . $document . $contentExt) {
 				$this->builtinDocument = $document;
 				return "---\n---\n";
+			}
+		}
+
+		// a page of the blog index (blog/page/N, N >= 2 without leading zeros); validated in buildPageTree()
+		$blogPagePrefix = $contentDir . self::BLOG_INDEX . '/page/';
+		if ((strncmp($file, $blogPagePrefix, strlen($blogPagePrefix)) === 0)
+			&& (substr($file, -strlen($contentExt)) === $contentExt)
+		) {
+			$number = substr($file, strlen($blogPagePrefix), -strlen($contentExt));
+			if (preg_match('/^[1-9][0-9]{0,8}$/', $number) && ((int) $number >= 2)) {
+				$this->blogPageCandidate = (int) $number;
 			}
 		}
 

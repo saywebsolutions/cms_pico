@@ -3,9 +3,9 @@
 {%- set id = current_page ? current_page.id : '' -%}
 {%- set lang = id|split('/')[0] in ['fr', 'es'] ? id|split('/')[0] : 'en' -%}
 {%- set lang_texts = {
-    en: {home: 'Home', blog: 'Blog', tags: 'Tags', search: 'Search', all_tags: 'All tags', comments: 'Comments', search_heading: 'Search', toggle: 'Switch colour scheme', post_nav: 'Post navigation', newer: 'Newer post', older: 'Older post', related: 'Related posts'},
-    fr: {home: 'Accueil', blog: 'Blog', tags: 'Étiquettes', search: 'Recherche', all_tags: 'Toutes les étiquettes', comments: 'Commentaires', search_heading: 'Recherche', toggle: 'Changer de jeu de couleurs', post_nav: 'Navigation entre les articles', newer: 'Article plus récent', older: 'Article plus ancien', related: 'Articles similaires'},
-    es: {home: 'Inicio', blog: 'Blog', tags: 'Etiquetas', search: 'Buscar', all_tags: 'Todas las etiquetas', comments: 'Comentarios', search_heading: 'Buscar', toggle: 'Cambiar el esquema de colores', post_nav: 'Navegación entre entradas', newer: 'Entrada más reciente', older: 'Entrada anterior', related: 'Entradas relacionadas'}
+    en: {home: 'Home', blog: 'Blog', tags: 'Tags', search: 'Search', all_tags: 'All tags', comments: 'Comments', search_heading: 'Search', toggle: 'Switch colour scheme', post_nav: 'Post navigation', newer: 'Newer post', older: 'Older post', pagination: 'Blog pages', newer_posts: 'Newer posts', older_posts: 'Older posts', page_of: 'Page %d of %d', related: 'Related posts'},
+    fr: {home: 'Accueil', blog: 'Blog', tags: 'Étiquettes', search: 'Recherche', all_tags: 'Toutes les étiquettes', comments: 'Commentaires', search_heading: 'Recherche', toggle: 'Changer de jeu de couleurs', post_nav: 'Navigation entre les articles', newer: 'Article plus récent', older: 'Article plus ancien', pagination: 'Pages du blog', newer_posts: 'Articles plus récents', older_posts: 'Articles plus anciens', page_of: 'Page %d sur %d', related: 'Articles similaires'},
+    es: {home: 'Inicio', blog: 'Blog', tags: 'Etiquetas', search: 'Buscar', all_tags: 'Todas las etiquetas', comments: 'Comentarios', search_heading: 'Buscar', toggle: 'Cambiar el esquema de colores', post_nav: 'Navegación entre entradas', newer: 'Entrada más reciente', older: 'Entrada anterior', pagination: 'Páginas del blog', newer_posts: 'Entradas más recientes', older_posts: 'Entradas anteriores', page_of: 'Página %d de %d', related: 'Entradas relacionadas'}
 }[lang] -%}
 {%- set base_id = lang == 'en' ? id : (id == lang ? 'index' : id|slice(3)) -%}
 {%- set lang_alternates = {} -%}

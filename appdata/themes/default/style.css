@@ -409,3 +409,24 @@ main .post-nav h2 {
         flex: 0 0 auto;
     }
 }
+
+/* Pages of the blog index: newer posts, position, older posts */
+.pagination {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+}
+
+main .pagination a {
+    color: var(--color-link);
+}
+
+.pagination-position {
+    font-size: 0.9rem;
+    color: var(--color-muted);
+}

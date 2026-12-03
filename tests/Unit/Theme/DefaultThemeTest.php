@@ -1339,6 +1339,75 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringNotContainsString('ld+json', $html);
 	}
 
+	/** @return array[] $count dated posts, oldest first (the template reverses them; sort_by is a no-op here) */
+	private static function blogPosts(int $count): array
+	{
+		$pages = [];
+		for ($i = 1; $i <= $count; $i++) {
+			$pages['blog/post-' . $i] = self::postPage('blog/post-' . $i, 'Post ' . $i, $i);
+		}
+		return $pages;
+	}
+
+	public function testBlogIndexPaginationMarkup(): void
+	{
+		$pages = self::blogPosts(45);
+
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'blog_page' => 2, 'blog_posts_per_page' => 20], $pages);
+		$this->assertSame(20, substr_count($html, '<article class="post">'));
+		$this->assertStringContainsString('<a href="/blog/post-25">Post 25</a>', $html);
+		$this->assertStringContainsString('<a href="/blog/post-6">Post 6</a>', $html);
+		$this->assertStringNotContainsString('<a href="/blog/post-26">', $html);
+		$this->assertStringNotContainsString('<a href="/blog/post-5">', $html);
+		$this->assertStringContainsString(
+			"<nav class=\"pagination\" aria-label=\"Blog&#x20;pages\">\n"
+			. "        <a class=\"pagination-newer\" href=\"/blog\" rel=\"prev\">Newer posts</a>\n"
+			. "        <span class=\"pagination-position\">Page 2 of 3</span>\n"
+			. "        <a class=\"pagination-older\" href=\"/blog/page/3\" rel=\"next\">Older posts</a>\n"
+			. "    </nav>",
+			$html
+		);
+
+		// without the variables (another app version), the first page of 20
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog']], $pages);
+		$this->assertSame(20, substr_count($html, '<article class="post">'));
+		$this->assertStringContainsString('<a href="/blog/post-45">Post 45</a>', $html);
+		$this->assertStringContainsString('Page 1 of 3', $html);
+		$this->assertStringNotContainsString('rel="prev"', $html);
+
+		// undated pages are neither listed nor counted
+		$pages = self::blogPosts(20) + ['blog/undated' => self::postPage('blog/undated', 'Undated', null)];
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'blog_page' => 1, 'blog_posts_per_page' => 20], $pages);
+		$this->assertSame(20, substr_count($html, '<article class="post">'));
+		$this->assertStringNotContainsString('pagination', $html);
+		$this->assertStringNotContainsString('Older posts', $html);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('blogPaginationLanguageProvider')]
+	public function testBlogIndexPaginationTextsInTheLanguage(string $id, string $label, string $newer, string $position, string $older): void
+	{
+		$html = $this->render('blog-index', [
+			'meta' => ['title' => 'Blog'],
+			'current_page' => ['id' => $id],
+			'blog_page' => 2,
+			'blog_posts_per_page' => 20,
+		], self::blogPosts(45));
+
+		$this->assertStringContainsString('<nav class="pagination" aria-label="' . $label . '">', $html);
+		$this->assertStringContainsString('rel="prev">' . $newer . '</a>', $html);
+		$this->assertStringContainsString('<span class="pagination-position">' . $position . '</span>', $html);
+		$this->assertStringContainsString('rel="next">' . $older . '</a>', $html);
+	}
+
+	public static function blogPaginationLanguageProvider(): array
+	{
+		return [
+			'en' => ['blog/index', 'Blog&#x20;pages', 'Newer posts', 'Page 2 of 3', 'Older posts'],
+			'fr' => ['fr/blog/index', 'Pages&#x20;du&#x20;blog', 'Articles plus récents', 'Page 2 sur 3', 'Articles plus anciens'],
+			'es' => ['es/blog/index', 'P&#x00E1;ginas&#x20;del&#x20;blog', 'Entradas más recientes', 'Página 2 de 3', 'Entradas anteriores'],
+		];
+	}
+
 	/** A page as Pico hands it to the theme, for the post navigation tests. */
 	private static function postPage(string $id, string $title, ?int $day, array $tags = [], array $extra = []): array
 	{
