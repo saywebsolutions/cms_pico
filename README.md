@@ -105,7 +105,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
 - [x] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
 - [x] **Favicon** — put `favicon.png` or `favicon.ico` in the website's `assets/` folder; the default theme links it (png before ico) and `/favicon.ico` answers with the `.ico` or `.png` (without one: an empty `404`, no page). No icon is bundled
-- [ ] **Post navigation** — previous/next links and related posts by shared tag
+- [x] **Post navigation** — previous/next links and related posts by shared tag
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
 - [ ] **Comment counts** — show Remark42 comment counts on the blog index
 - [ ] **Search improvements** — pre-built lunr index instead of client-side build on every page load
@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Post navigation: at the end of a post the default theme links the next newer and next older post by title and up to three related posts that share the most tags (newer first among equals), only published posts a visitor may see, in the post's own language
 - **2026-12-03** — Drafts and scheduled posts: a page with `Draft: true` or a future `Date` is hidden from visitors everywhere (blog index, tags, search, sitemap, feed; its address answers `404`) until it is published, while the logged-in owner can preview it with a note
 - **2026-12-03** — Favicon: a website's `assets/favicon.png` or `favicon.ico` is linked in the head of the default theme's pages, and `/favicon.ico` answers with the `.ico` or `.png` file, or an empty `404` instead of a rendered page
 - **2026-12-03** — Atom feed of the 20 newest posts at `/feed` for every website, announced in the head of every page

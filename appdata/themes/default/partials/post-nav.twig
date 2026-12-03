@@ -1,0 +1,62 @@
+{#- Newer, older and related posts at the end of a post. Candidates are the dated pages of the post's own folder
+    (blog/x → pages("blog"), fr/blog/x → pages("fr/blog")) that a visitor may see: not hidden, no `_` segment, and
+    meta.access empty or containing 'public'; never the post itself. Pico already drops drafts and scheduled posts. -#}
+{%- set self_id = current_page.id ?? '' -%}
+{%- set folder = self_id|split('/')|slice(0, -1)|join('/') -%}
+{%- set self_time = current_page.time ?? meta.time ?? 0 -%}
+{%- set candidates = [] -%}
+{%- for p in pages(folder) -%}
+    {%- set access = p.meta.access ?? null -%}
+    {%- set access = access is empty ? [] : (access is iterable ? access : (access ~ '')|split(',')) -%}
+    {%- if p.meta.date and p.id != self_id and not p.hidden and not (('/' ~ p.id) matches '#/_#')
+        and (access is empty or access|filter(a => a is not iterable and (a ~ '')|trim == 'public')|length > 0) -%}
+        {%- set candidates = candidates|merge([p]) -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- set candidates = candidates|sort((a, b) => (a.time ?? 0) <=> (b.time ?? 0) ?: a.id <=> b.id) -%}
+{%- set newer = null -%}
+{%- set older = null -%}
+{%- for p in candidates -%}
+    {%- if (p.time ?? 0) > self_time or ((p.time ?? 0) == self_time and p.id > self_id) -%}
+        {%- if newer is null %}{% set newer = p %}{% endif -%}
+    {%- else -%}
+        {%- set older = p -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- set own_tags = [] -%}
+{%- for t in (meta.tags is iterable ? meta.tags : []) -%}
+    {%- if t|lower not in own_tags %}{% set own_tags = own_tags|merge([t|lower]) %}{% endif -%}
+{%- endfor -%}
+{%- set related = [] -%}
+{%- if own_tags is not empty -%}
+    {%- for p in candidates -%}
+        {%- set shared = [] -%}
+        {%- for t in (p.meta.tags is iterable ? p.meta.tags : []) -%}
+            {%- if t|lower in own_tags and t|lower not in shared %}{% set shared = shared|merge([t|lower]) %}{% endif -%}
+        {%- endfor -%}
+        {%- if shared is not empty %}{% set related = related|merge([{page: p, count: shared|length}]) %}{% endif -%}
+    {%- endfor -%}
+    {%- set related = related|sort((a, b) => b.count <=> a.count ?: (b.page.time ?? 0) <=> (a.page.time ?? 0))|slice(0, 3) -%}
+{%- endif %}
+{%- if newer or older or related is not empty %}
+    <nav class="post-nav" aria-label="{{ lang_texts.post_nav|e('html_attr') }}">
+        {%~ if newer or older %}
+        <ul class="post-nav-links">
+            {%~ if newer %}
+            <li class="post-nav-newer"><span class="post-nav-label">{{ lang_texts.newer }}</span> <a href="{{ newer.url }}">{{ newer.title }}</a></li>
+            {%~ endif %}
+            {%~ if older %}
+            <li class="post-nav-older"><span class="post-nav-label">{{ lang_texts.older }}</span> <a href="{{ older.url }}">{{ older.title }}</a></li>
+            {%~ endif %}
+        </ul>
+        {%~ endif %}
+        {%~ if related is not empty %}
+        <h2>{{ lang_texts.related }}</h2>
+        <ul class="post-nav-related">
+            {%~ for r in related %}
+            <li><a href="{{ r.page.url }}">{{ r.page.title }}</a></li>
+            {%~ endfor %}
+        </ul>
+        {%~ endif %}
+    </nav>
+{% endif %}

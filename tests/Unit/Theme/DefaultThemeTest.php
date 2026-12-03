@@ -33,12 +33,12 @@ class DefaultThemeTest extends TestCase
 	private const THEME_DIR = __DIR__ . '/../../../appdata/themes/default/';
 
 	/** Verbatim copies of the templates as they were before the language support. */
-	private const TEMPLATES = ['base', 'index', 'search', 'blog-index', 'blog-tags', 'blog-tag', 'partials/nav', 'partials/post-item'];
+	private const TEMPLATES = ['base', 'index', 'search', 'blog-index', 'blog-tags', 'blog-tag', 'partials/nav', 'partials/post-item', 'partials/post-nav'];
 
 	/**
 	 * Renders a real template of the default theme.
 	 */
-	private function render(string $template, array $variables, array $pages = []): string
+	private function render(string $template, array $variables, array $pages = [], array $folders = []): string
 	{
 		$templates = [];
 		foreach (self::TEMPLATES as $name) {
@@ -51,7 +51,10 @@ class DefaultThemeTest extends TestCase
 		$twig->addFilter(new TwigFilter('sort_by', function ($items) {
 			return $items;
 		}));
-		$twig->addFunction(new TwigFunction('pages', function (string $start = '') use ($pages) {
+		$twig->addFunction(new TwigFunction('pages', function (string $start = '') use ($pages, $folders) {
+			if (isset($folders[$start])) {
+				return $folders[$start];
+			}
 			return $start === 'blog' ? $pages : [];
 		}));
 
@@ -1204,5 +1207,279 @@ class DefaultThemeTest extends TestCase
 		$this->assertSame(1, preg_match('#<time datetime="([^"]*)">Jan 3</time>#', $html, $match));
 		$this->assertSame($iso, html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5));
 		$this->assertStringNotContainsString('ld+json', $html);
+	}
+
+	/** A page as Pico hands it to the theme, for the post navigation tests. */
+	private static function postPage(string $id, string $title, ?int $day, array $tags = [], array $extra = []): array
+	{
+		$time = $day === null ? 0 : (new \DateTimeImmutable('2026-01-01'))->modify('+' . $day . ' days')->getTimestamp();
+		$meta = ['date' => $day === null ? '' : date('Y-m-d', $time)];
+		if ($tags !== []) {
+			$meta['tags'] = $tags;
+		}
+		$page = ['id' => $id, 'url' => '/' . $id, 'title' => $title, 'time' => $time, 'hidden' => false, 'meta' => $meta];
+		return array_replace_recursive($page, $extra);
+	}
+
+	/** @param array[] $pages keyed by id, the folder of the current page */
+	private function renderPost(string $id, array $pages, array $extra = []): string
+	{
+		$current = $pages[$id];
+		$folder = implode('/', array_slice(explode('/', $id), 0, -1));
+		$variables = [
+			'current_page' => $current,
+			'meta' => $current['meta'] + ['title' => $current['title'], 'time' => $current['time'], 'date_formatted' => 'd'],
+			'content' => '<p>Body</p>',
+			'config' => ['comments_url' => 'https://c.example', 'csp_nonce' => 'n0nce'],
+		] + $extra;
+		return $this->render('index', $variables, [], [$folder => $pages]);
+	}
+
+	/** @return array{label: string, links: array<string, array{string, string}>, related: string[], html: string}|null */
+	private function postNav(string $html): ?array
+	{
+		$this->assertLessThanOrEqual(1, substr_count($html, '<nav class="post-nav"'));
+		if (!preg_match('#<nav class="post-nav" aria-label="([^"]*)">(.*?)</nav>#s', $html, $match)) {
+			return null;
+		}
+		$links = [];
+		preg_match_all('#<li class="post-nav-(newer|older)"><span class="post-nav-label">([^<]*)</span> <a href="([^"]*)">([^<]*)</a></li>#', $match[2], $items, PREG_SET_ORDER);
+		foreach ($items as $item) {
+			$links[$item[1]] = [$item[3], $item[4], $item[2]];
+		}
+		$related = [];
+		if (preg_match('#<ul class="post-nav-related">(.*?)</ul>#s', $match[2], $list)) {
+			preg_match_all('#<li><a href="([^"]*)">[^<]*</a></li>#', $list[1], $hrefs);
+			$related = $hrefs[1];
+		}
+		return [
+			'label' => html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5),
+			'links' => $links,
+			'related' => $related,
+			'html' => $match[2],
+		];
+	}
+
+	/** @return array[] five posts of blog/, a page without date and the index, keyed by id, not in date order */
+	private static function blogFolder(): array
+	{
+		$pages = [];
+		foreach ([
+			self::postPage('blog/c', 'Third', 3),
+			self::postPage('blog/a', 'First', 1),
+			self::postPage('blog/e', 'Fifth', 5),
+			self::postPage('blog/about', 'About', null),
+			self::postPage('blog/b', 'Second', 2),
+			self::postPage('blog/d', 'Fourth', 4),
+		] as $page) {
+			$pages[$page['id']] = $page;
+		}
+		return $pages;
+	}
+
+	public function testPostNavLinksTheNextNewerAndOlderPostWithTitles(): void
+	{
+		$nav = $this->postNav($this->renderPost('blog/c', self::blogFolder()));
+
+		$this->assertNotNull($nav);
+		$this->assertSame('Post navigation', $nav['label']);
+		$this->assertSame([
+			'newer' => ['/blog/d', 'Fourth', 'Newer post'],
+			'older' => ['/blog/b', 'Second', 'Older post'],
+		], $nav['links']);
+		$this->assertSame([], $nav['related']);
+		$this->assertStringNotContainsString('<h2>', $nav['html']);
+		$this->assertStringNotContainsString('/blog/c"', $nav['html']);
+	}
+
+	public function testPostNavFollowsTimeNotTheOrderOfPages(): void
+	{
+		$pages = self::blogFolder();
+		$pages['blog/a']['time'] = $pages['blog/e']['time'] + 60;
+		$nav = $this->postNav($this->renderPost('blog/e', $pages));
+
+		$this->assertSame(['newer' => ['/blog/a', 'First', 'Newer post'], 'older' => ['/blog/d', 'Fourth', 'Older post']], $nav['links']);
+	}
+
+	public function testNewestAndOldestPostHaveOnlyOneLink(): void
+	{
+		$newest = $this->postNav($this->renderPost('blog/e', self::blogFolder()));
+		$this->assertSame(['older' => ['/blog/d', 'Fourth', 'Older post']], $newest['links']);
+		$this->assertStringNotContainsString('Newer post', $newest['html']);
+
+		$oldest = $this->postNav($this->renderPost('blog/a', self::blogFolder()));
+		$this->assertSame(['newer' => ['/blog/b', 'Second', 'Newer post']], $oldest['links']);
+		$this->assertStringNotContainsString('Older post', $oldest['html']);
+
+	}
+
+	public function testNoNavWithoutNewerOlderOrRelatedPost(): void
+	{
+		$html = $this->renderPost('blog/x', ['blog/x' => self::postPage('blog/x', 'X', 1, ['php'])]);
+		$this->assertNull($this->postNav($html));
+		$this->assertStringNotContainsString('post-nav', $html);
+		$this->assertStringContainsString('<section id="comments">', $html);
+
+		$pages = [
+			'blog/x' => self::postPage('blog/x', 'X', 1, ['php']),
+			'blog/hidden' => self::postPage('blog/hidden', 'Hidden', 2, ['php'], ['hidden' => true]),
+			'blog/about' => self::postPage('blog/about', 'About', null, ['php']),
+		];
+		$this->assertStringNotContainsString('post-nav', $this->renderPost('blog/x', $pages));
+	}
+
+	public function testRelatedPostsByMostSharedTagsThenNewestCappedAtThree(): void
+	{
+		$pages = [];
+		foreach ([
+			self::postPage('blog/post', 'Post', 10, ['PHP', 'Twig', 'CSS', 'php']),
+			self::postPage('blog/one-new', 'One new', 9, ['php', 'Other']),
+			self::postPage('blog/two-old', 'Two old', 2, ['twig', 'CSS']),
+			self::postPage('blog/two-new', 'Two new', 8, ['Php', 'css']),
+			self::postPage('blog/three', 'Three', 1, ['css', 'twig', 'PHP']),
+			self::postPage('blog/one-old', 'One old', 3, ['CSS']),
+			self::postPage('blog/dupes', 'Dupes', 7, ['php', 'PHP', 'Php']),
+			self::postPage('blog/none', 'None', 11, ['go']),
+			self::postPage('blog/untagged', 'Untagged', 12),
+		] as $page) {
+			$pages[$page['id']] = $page;
+		}
+
+		$nav = $this->postNav($this->renderPost('blog/post', $pages));
+		$this->assertSame(['/blog/three', '/blog/two-new', '/blog/two-old'], $nav['related']);
+		$this->assertStringContainsString('<h2>Related posts</h2>', $nav['html']);
+		$this->assertStringContainsString('<li><a href="/blog/three">Three</a></li>', $nav['html']);
+
+		unset($pages['blog/three'], $pages['blog/two-old']);
+		$nav = $this->postNav($this->renderPost('blog/post', $pages));
+		$this->assertSame(['/blog/two-new', '/blog/one-new', '/blog/dupes'], $nav['related']);
+
+		unset($pages['blog/two-new'], $pages['blog/one-new']);
+		$nav = $this->postNav($this->renderPost('blog/post', $pages));
+		$this->assertSame(['/blog/dupes', '/blog/one-old'], $nav['related']);
+	}
+
+	public function testNoRelatedPartWithoutTagsOrSharedTag(): void
+	{
+		$pages = self::blogFolder();
+		$pages['blog/a']['meta']['tags'] = ['php'];
+		$pages['blog/b']['meta']['tags'] = ['css'];
+
+		$nav = $this->postNav($this->renderPost('blog/c', $pages));
+		$this->assertSame([], $nav['related']);
+		$this->assertStringNotContainsString('Related posts', $nav['html']);
+
+		$pages['blog/c']['meta']['tags'] = ['go', 'rust'];
+		$nav = $this->postNav($this->renderPost('blog/c', $pages));
+		$this->assertSame([], $nav['related']);
+		$this->assertStringNotContainsString('Related posts', $nav['html']);
+		$this->assertStringNotContainsString('post-nav-related', $nav['html']);
+		$this->assertCount(2, $nav['links']);
+	}
+
+	public function testHiddenAndRestrictedPagesAreLeftOut(): void
+	{
+		$pages = [];
+		foreach ([
+			self::postPage('blog/post', 'Post', 10, ['php']),
+			self::postPage('blog/hidden', 'Hidden', 11, ['php'], ['hidden' => true]),
+			self::postPage('blog/_underscore', 'Underscore', 12, ['php']),
+			self::postPage('blog/members', 'Members', 13, ['php'], ['meta' => ['access' => 'members']]),
+			self::postPage('blog/admins', 'Admins', 9, ['php'], ['meta' => ['access' => ['admin', 'staff']]]),
+			self::postPage('blog/mixed', 'Mixed', 14, ['php'], ['meta' => ['access' => 'members, public']]),
+			self::postPage('blog/public-list', 'Public list', 8, ['php'], ['meta' => ['access' => ['public']]]),
+			self::postPage('blog/old', 'Old', 2, ['php']),
+		] as $page) {
+			$pages[$page['id']] = $page;
+		}
+
+		$nav = $this->postNav($this->renderPost('blog/post', $pages));
+		$this->assertSame([
+			'newer' => ['/blog/mixed', 'Mixed', 'Newer post'],
+			'older' => ['/blog/public-list', 'Public list', 'Older post'],
+		], $nav['links']);
+		$this->assertSame(['/blog/mixed', '/blog/public-list', '/blog/old'], $nav['related']);
+		foreach (['Hidden', 'Underscore', 'Members', 'Admins'] as $title) {
+			$this->assertStringNotContainsString($title, $nav['html']);
+		}
+	}
+
+	public function testNothingOnAPageWithoutDate(): void
+	{
+		$pages = self::blogFolder();
+		foreach ([null, ''] as $date) {
+			$pages['blog/c']['meta']['date'] = $date;
+			$html = $this->renderPost('blog/c', $pages);
+
+			$this->assertNull($this->postNav($html));
+			$this->assertStringNotContainsString('post-nav', $html);
+			$this->assertStringNotContainsString('Newer post', $html);
+			$this->assertStringNotContainsString('Fourth', $html);
+		}
+		$html = $this->render('index', ['current_page' => ['id' => 'about'], 'meta' => ['title' => 'About']], [], ['' => self::blogFolder()]);
+		$this->assertStringNotContainsString('post-nav', $html);
+	}
+
+	public function testPostNavIsAfterTheContentAndBeforeTheComments(): void
+	{
+		$html = $this->renderPost('blog/c', self::blogFolder());
+
+		$nav = (int) strpos($html, '<nav class="post-nav"');
+		$this->assertGreaterThan((int) strpos($html, '<p>Body</p>'), $nav);
+		$this->assertLessThan((int) strpos($html, '<section id="comments">'), $nav);
+		$this->assertStringNotContainsString('<script', $this->postNav($html)['html']);
+		$this->assertSame(0, preg_match('/<[^>]+\son[a-z]+=/i', $html), 'inline event handler attribute found');
+	}
+
+	public function testPostNavStaysInTheLanguageOfThePost(): void
+	{
+		$fr = [];
+		foreach ([
+			self::postPage('fr/blog/a', 'Premier', 1, ['php']),
+			self::postPage('fr/blog/b', 'Deuxième', 2, ['php']),
+			self::postPage('fr/blog/c', 'Troisième', 3, ['php']),
+		] as $page) {
+			$fr[$page['id']] = $page;
+		}
+		$html = $this->render('index', [
+			'current_page' => $fr['fr/blog/b'],
+			'meta' => $fr['fr/blog/b']['meta'] + ['title' => 'Deuxième', 'time' => $fr['fr/blog/b']['time']],
+		], self::blogFolder(), ['fr/blog' => $fr]);
+		$nav = $this->postNav($html);
+
+		$this->assertSame('Navigation entre les articles', $nav['label']);
+		$this->assertSame([
+			'newer' => ['/fr/blog/c', 'Troisième', 'Article plus récent'],
+			'older' => ['/fr/blog/a', 'Premier', 'Article plus ancien'],
+		], $nav['links']);
+		$this->assertStringContainsString('<h2>Articles similaires</h2>', $nav['html']);
+		$this->assertStringNotContainsString('/blog/d', $nav['html']);
+
+		$es = ['es/blog/a' => self::postPage('es/blog/a', 'Uno', 1), 'es/blog/b' => self::postPage('es/blog/b', 'Dos', 2)];
+		$nav = $this->postNav($this->renderPost('es/blog/b', $es));
+		$this->assertSame('Navegación entre entradas', $nav['label']);
+		$this->assertSame(['older' => ['/es/blog/a', 'Uno', 'Entrada anterior']], $nav['links']);
+	}
+
+	public function testPostNavStyleUsesThemeColoursAndWraps(): void
+	{
+		$css = $this->readStylesheet();
+		$nav = $this->findBlock($css, '/\.post-nav\s*\{/');
+		$this->assertNotNull($nav);
+		$this->assertStringContainsString('var(--color-border)', $nav[2]);
+		$list = $this->findBlock($css, '/main \.post-nav ul\s*\{/');
+		$this->assertStringContainsString('flex-wrap: wrap', $list[2]);
+		$item = $this->findBlock($css, '/main \.post-nav li\s*\{/');
+		$this->assertStringContainsString('min-width: 0', $item[2]);
+		$this->assertStringContainsString('overflow-wrap: anywhere', $item[2]);
+		$narrow = $this->findBlock($css, '/@media \(max-width: 30rem\)\s*\{/');
+		$this->assertNotNull($narrow);
+		$this->assertMatchesRegularExpression('/main \.post-nav ul\s*\{[^}]*flex-direction: column/', $narrow[2]);
+		$this->assertMatchesRegularExpression('/main \.post-nav li\s*\{[^}]*flex: 0 0 auto/', $narrow[2], 'stacked items must not take the 14rem basis as height');
+		preg_match_all('/[^{}]*post-nav[^{}]*\{([^}]*)\}/', $css, $blocks);
+		$this->assertNotEmpty($blocks[1]);
+		foreach ($blocks[1] as $body) {
+			$this->assertSame([], $this->literalColours($body));
+		}
 	}
 }

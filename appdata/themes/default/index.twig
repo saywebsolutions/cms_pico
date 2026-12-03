@@ -25,6 +25,10 @@
 
     {{ content|raw }}
 
+    {% if is_post %}
+    {% include "partials/post-nav.twig" %}
+    {% endif %}
+
     {% if config.comments_url and meta.comments is not same as(false) %}
     <section id="comments">
         <h2>{{ lang_texts.comments }}</h2>
