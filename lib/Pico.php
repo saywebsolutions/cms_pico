@@ -87,6 +87,15 @@ class Pico extends PicoCore
 	private ?string $builtinDocument = null;
 
 	/**
+	 * @var string[] favicon file names in the website's assets folder (in order of preference) => content type;
+	 *               no SVG: uploaded SVGs are served as text/plain attachments (they can carry script)
+	 */
+	private const FAVICON_FILES = [
+		'favicon.png' => 'image/png',
+		'favicon.ico' => 'image/x-icon',
+	];
+
+	/**
 	 * Pico constructor.
 	 *
 	 * @param string $rootDir
@@ -154,13 +163,26 @@ class Pico extends PicoCore
 	}
 
 	/**
-	 * Adds the canonical URL of the current page and of the website's feed to the template variables.
+	 * Adds the canonical URL of the current page and of the website's feed to the template variables, and the
+	 * URL and content type of the website's icon (favicon_url, favicon_type; null without an icon), i.e. the first
+	 * of favicon.png and favicon.ico in the website's assets folder.
 	 *
 	 * @return array template variables
 	 */
 	protected function getTwigVariables(): array
 	{
 		$twigVariables = parent::getTwigVariables();
+
+		$twigVariables['favicon_url'] = null;
+		$twigVariables['favicon_type'] = null;
+		$assetsDir = (string) $this->getConfig('assets_dir');
+		foreach (self::FAVICON_FILES as $faviconFile => $faviconType) {
+			if (($assetsDir !== '') && is_file(rtrim($assetsDir, '/') . '/' . $faviconFile)) {
+				$twigVariables['favicon_url'] = rtrim((string) $this->getConfig('assets_url'), '/') . '/' . $faviconFile;
+				$twigVariables['favicon_type'] = $faviconType;
+				break;
+			}
+		}
 
 		if ($this->website !== null) {
 			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;

@@ -104,7 +104,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 - [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
 - [x] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
-- [ ] **Favicon** — the default theme links one; today `/favicon.ico` is a 404
+- [x] **Favicon** — put `favicon.png` or `favicon.ico` in the website's `assets/` folder; the default theme links it (png before ico) and `/favicon.ico` answers with the `.ico` or `.png` (without one: an empty `404`, no page). No icon is bundled
 - [ ] **Post navigation** — previous/next links and related posts by shared tag
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
 - [ ] **Comment counts** — show Remark42 comment counts on the blog index
@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Favicon: a website's `assets/favicon.png` or `favicon.ico` is linked in the head of the default theme's pages, and `/favicon.ico` answers with the `.ico` or `.png` file, or an empty `404` instead of a rendered page
 - **2026-12-03** — Atom feed of the 20 newest posts at `/feed` for every website, announced in the head of every page
 - **2026-12-03** — A post dated without a time of day (`Date: 2021-02-05`) shows that day in the website's timezone, also west of UTC, instead of the previous day or an invented time of day
 - **2026-12-03** — Blog posts in the default theme carry `BlogPosting` structured data (JSON-LD) and show their date as a `<time datetime>` element, also in the blog list

@@ -37,6 +37,9 @@
     {% if feed_url %}
     <link rel="alternate" type="application/atom+xml" title="{{ site_title|e('html_attr') }}" href="{{ feed_url|e('html_attr') }}">
     {% endif %}
+    {% if favicon_url %}
+    <link rel="icon" type="{{ favicon_type|e('html_attr') }}" href="{{ favicon_url|e('html_attr') }}">
+    {% endif %}
     {%- if canonical_url and lang_alternates|length > 1 %}
         {%- set lang_paths = {} %}
         {%- for code, id in lang_alternates %}

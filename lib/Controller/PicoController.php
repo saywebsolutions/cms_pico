@@ -51,6 +51,8 @@ use OCA\CMSPico\Http\ServiceUnavailableResponse;
 use OCA\CMSPico\Service\PageCacheService;
 use OCA\CMSPico\Service\WebsitesService;
 use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\DataDisplayResponse;
 use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\Response;
 use OCP\IL10N;
@@ -71,6 +73,12 @@ class PicoController extends Controller
 
 	/** @var int seconds a client should wait before asking again for a page that stayed locked */
 	private const LOCKED_RETRY_AFTER = 5;
+
+	/** @var string page ID browsers ask for a website's icon */
+	private const FAVICON_PAGE = 'favicon.ico';
+
+	/** @var string[] assets answering /favicon.ico, in order of preference (formats browsers accept there) */
+	private const FAVICON_ASSETS = [ 'favicon.ico', 'favicon.png' ];
 
 	/** @var IURLGenerator */
 	private $urlGenerator;
@@ -126,6 +134,11 @@ class PicoController extends Controller
 	 */
 	public function getPage(string $site, string $page, bool $proxyRequest = false): Response
 	{
+		if ($page === self::FAVICON_PAGE) {
+			// browsers ask for /favicon.ico on their own; answer it from the website's assets, never with a page
+			return $this->getAssetResponse($site, self::FAVICON_ASSETS, '', true);
+		}
+
 		$userId = $this->userSession->isLoggedIn() ? $this->userSession->getUser()->getUID() : null;
 
 		try {
@@ -228,10 +241,42 @@ class PicoController extends Controller
 	 */
 	public function getAsset(string $site, string $asset, string $assetsETag = ''): Response
 	{
+		return $this->getAssetResponse($site, [ $asset ], $assetsETag, false);
+	}
+
+	/**
+	 * Answers with the first of the given assets of a website that exists.
+	 *
+	 * @param string   $site
+	 * @param string[] $assets        candidate asset names, in order of preference
+	 * @param string   $assetsETag
+	 * @param bool     $emptyNotFound answer with an empty plain 404 (instead of an HTML page) if none exists
+	 *
+	 * @return Response
+	 */
+	protected function getAssetResponse(string $site, array $assets, string $assetsETag, bool $emptyNotFound): Response
+	{
 		$userId = $this->userSession->isLoggedIn() ? $this->userSession->getUser()->getUID() : null;
 
 		try {
-			$picoAsset = $this->websitesService->getAsset($site, $asset, $userId);
+			$picoAsset = null;
+			$notFoundException = null;
+			foreach ($assets as $asset) {
+				try {
+					$picoAsset = $this->websitesService->getAsset($site, $asset, $userId);
+					break;
+				} catch (AssetInvalidPathException | AssetNotFoundException $e) {
+					$notFoundException = $e;
+				}
+			}
+
+			if ($picoAsset === null) {
+				if ($emptyNotFound) {
+					return new DataDisplayResponse('', Http::STATUS_NOT_FOUND, [ 'Content-Type' => 'text/plain' ]);
+				}
+
+				throw $notFoundException ?? new AssetNotFoundException($site, '');
+			}
 
 			$response = new PicoAssetResponse($picoAsset, (bool) $assetsETag);
 

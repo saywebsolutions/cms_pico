@@ -240,6 +240,51 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringNotContainsString('application/atom+xml', $this->renderHead(['site_title' => 'My Site']));
 	}
 
+	public static function faviconProvider(): array
+	{
+		return [
+			'png' => [
+				'https://example.com/assets-abc/favicon.png',
+				'image/png',
+				'<link rel="icon" type="image&#x2F;png" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;assets-abc&#x2F;favicon.png">',
+			],
+			'ico' => [
+				'https://example.com/assets-abc/favicon.ico',
+				'image/x-icon',
+				'<link rel="icon" type="image&#x2F;x-icon" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;assets-abc&#x2F;favicon.ico">',
+			],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('faviconProvider')]
+	public function testHeadLinksTheWebsiteIcon(string $url, string $type, string $expectedLink): void
+	{
+		$html = $this->renderBase(['site_title' => 'My Site', 'favicon_url' => $url, 'favicon_type' => $type]);
+		$head = substr($html, 0, (int) strpos($html, '</head>'));
+
+		$this->assertSame(1, substr_count($html, 'rel="icon"'));
+		$this->assertStringContainsString($expectedLink, $head);
+	}
+
+	public function testIconLinkIsEscaped(): void
+	{
+		$head = $this->renderHead(['favicon_url' => 'https://example.com/"><script>&', 'favicon_type' => 'image/png"x']);
+
+		$this->assertStringContainsString(
+			'<link rel="icon" type="image&#x2F;png&quot;x" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;&quot;&gt;&lt;script&gt;&amp;">',
+			$head
+		);
+	}
+
+	public function testNoIconLinkWithoutWebsiteIcon(): void
+	{
+		$this->assertStringNotContainsString('rel="icon"', $this->renderBase(['site_title' => 'My Site']));
+		$this->assertStringNotContainsString(
+			'rel="icon"',
+			$this->renderBase(['site_title' => 'My Site', 'favicon_url' => null, 'favicon_type' => null])
+		);
+	}
+
 	private const NAMED_COLOURS = [
 		'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond',
 		'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue',
