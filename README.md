@@ -95,6 +95,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [ ] **Structured data** — `BlogPosting` JSON-LD and a `<time>` element on posts
 - [ ] **Sitemap.xml and robots.txt** — sitemap auto-generated from published pages, robots.txt pointing to it
 - [x] **Tags/categories** — front matter tags, tag archive pages (`blog-tag`/`blog-tags` templates), tag links on posts
+- [ ] **No stale "not found" in the page cache** — a page requested just before it was published stayed a cached 404 until the cache was flushed (seen 2026-12-03 with `/fr`; cause not found yet)
 - [ ] **Pagination** — paginate the blog index beyond N posts
 - [ ] **Drafts & scheduling** — hide `draft: true` and future-dated posts from index and search
 
@@ -127,6 +128,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — saywebsolutions.com: home page in French (`/fr`) and Spanish (`/es`)
 - **2026-12-03** — French and Spanish pages in the default theme
 - **2026-12-03** — Colour scheme toggle in the header
 - **2026-12-03** — Dark mode in the default theme
