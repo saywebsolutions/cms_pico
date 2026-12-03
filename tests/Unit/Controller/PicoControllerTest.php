@@ -202,6 +202,60 @@ class PicoControllerTest extends TestCase
 		$this->assertLessThanOrEqual(1200, array_sum($this->waits));
 	}
 
+	public function testBuiltinDocumentsAreAnsweredWithTheirContentType(): void
+	{
+		$documents = [
+			'sitemap.xml' => [ '<?xml version="1.0" encoding="UTF-8"?><urlset/>', 'application/xml; charset=utf-8' ],
+			'robots.txt' => [ "User-agent: *\n", 'text/plain; charset=utf-8' ],
+			'about' => [ '<html>about</html>', 'text/html; charset=utf-8' ],
+		];
+
+		$this->websitesService->method('getPage')->willReturnCallback(
+			function (string $site, string $page) use ($documents) {
+				$picoPage = $this->createMock(PicoPage::class);
+				$picoPage->method('render')->willReturn($documents[$page][0]);
+				$picoPage->method('is404Content')->willReturn(false);
+				$picoPage->method('getContentType')->willReturn($documents[$page][1]);
+				return $picoPage;
+			}
+		);
+
+		$stored = [];
+		$this->pageCacheService->method('set')->willReturnCallback(
+			function ($site, $page, $viewer, $proxyRequest, $html, $notFound, $contentType) use (&$stored) {
+				$stored[$page] = $contentType;
+			}
+		);
+
+		foreach ([ false, true ] as $proxyRequest) {
+			foreach ($documents as $page => [ $output, $contentType ]) {
+				$response = $this->createController()->getPage('test_site', $page, $proxyRequest);
+
+				$this->assertSame(Http::STATUS_OK, $response->getStatus());
+				$this->assertSame($contentType, $response->getHeaders()['Content-Type'] ?? null);
+				$this->assertSame($output, $response->render());
+				$this->assertSame($contentType, $stored[$page]);
+			}
+		}
+	}
+
+	public function testCacheHitKeepsTheContentType(): void
+	{
+		$this->pageCacheService = $this->createMock(PageCacheService::class);
+		$this->pageCacheService->method('get')->willReturn([
+			'html' => '<?xml version="1.0" encoding="UTF-8"?><urlset/>',
+			'notFound' => false,
+			'contentType' => 'application/xml; charset=utf-8',
+		]);
+		$this->websitesService->expects($this->never())->method('getPage');
+
+		$response = $this->createController()->getPage('test_site', 'sitemap.xml', true);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('HIT', $response->getHeaders()['X-Pico-Cache'] ?? null);
+		$this->assertSame('application/xml; charset=utf-8', $response->getHeaders()['Content-Type'] ?? null);
+	}
+
 	public function testOtherErrorsAreNotRetried(): void
 	{
 		$this->websitesService->expects($this->once())->method('getPage')

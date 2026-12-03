@@ -47,6 +47,9 @@ class PageCacheService
 	/** @var int Upper bound for entry lifetime; freshness comes from the etag-based key */
 	private const CACHE_TTL = 86400;
 
+	/** @var string Content type of pages, and of entries stored without one */
+	private const DEFAULT_CONTENT_TYPE = 'text/html; charset=utf-8';
+
 	private ICache $cache;
 	private IRequest $request;
 	private ConfigService $configService;
@@ -84,7 +87,9 @@ class PageCacheService
 	 * @param string|null $viewer
 	 * @param bool        $proxyRequest
 	 *
-	 * @return array{html: string, notFound: bool}|null
+	 * Entries stored before content types were cached are returned as HTML.
+	 *
+	 * @return array{html: string, notFound: bool, contentType: string}|null
 	 */
 	public function get(string $site, string $page, ?string $viewer, bool $proxyRequest): ?array
 	{
@@ -102,6 +107,9 @@ class PageCacheService
 		return [
 			'html' => str_replace($data['nonce'], $this->nonceManager->getNonce(), $data['html']),
 			'notFound' => $data['notFound'],
+			'contentType' => (isset($data['contentType']) && is_string($data['contentType']))
+				? $data['contentType']
+				: self::DEFAULT_CONTENT_TYPE,
 		];
 	}
 
@@ -116,6 +124,7 @@ class PageCacheService
 	 * @param bool        $proxyRequest
 	 * @param string      $html
 	 * @param bool        $notFound
+	 * @param string      $contentType
 	 */
 	public function set(
 		string $site,
@@ -123,7 +132,8 @@ class PageCacheService
 		?string $viewer,
 		bool $proxyRequest,
 		string $html,
-		bool $notFound
+		bool $notFound,
+		string $contentType = self::DEFAULT_CONTENT_TYPE
 	): void {
 		// store under the key the lookup used: if the content changed while the page was
 		// rendered, the entry lands under the old etag's key, where no later lookup goes
@@ -140,6 +150,7 @@ class PageCacheService
 			'html' => $html,
 			'nonce' => $this->nonceManager->getNonce(),
 			'notFound' => $notFound,
+			'contentType' => $contentType,
 		], self::CACHE_TTL);
 	}
 

@@ -102,6 +102,20 @@ class PicoPage
 		return $this->pico->is404Content();
 	}
 
+	/**
+	 * Returns the content type of the rendered output (HTML for regular pages).
+	 *
+	 * @return string
+	 */
+	public function getContentType(): string
+	{
+		if ($this->pico instanceof \OCA\CMSPico\Pico) {
+			return $this->pico->getResponseContentType();
+		}
+
+		return 'text/html; charset=utf-8';
+	}
+
 	public function render(): string
 	{
 		return $this->output;

@@ -131,7 +131,7 @@ class PicoController extends Controller
 		try {
 			$cachedPage = $this->pageCacheService->get($site, $page, $userId, $proxyRequest);
 			if ($cachedPage !== null) {
-				$response = new PicoPageResponse($cachedPage['html'], $cachedPage['notFound']);
+				$response = new PicoPageResponse($cachedPage['html'], $cachedPage['notFound'], $cachedPage['contentType']);
 				return $response->addHeader('X-Pico-Cache', 'HIT');
 			}
 
@@ -141,6 +141,7 @@ class PicoController extends Controller
 					$picoPage = $this->websitesService->getPage($site, $page, $userId, $proxyRequest);
 					$output = $picoPage->render();
 					$notFound = $picoPage->is404Content();
+					$contentType = $picoPage->getContentType();
 					break;
 				} catch (LockedException $e) {
 					// a content file is locked for a moment (e.g. many parallel renders); try again shortly
@@ -154,9 +155,9 @@ class PicoController extends Controller
 				}
 			}
 
-			$this->pageCacheService->set($site, $page, $userId, $proxyRequest, $output, $notFound);
+			$this->pageCacheService->set($site, $page, $userId, $proxyRequest, $output, $notFound, $contentType);
 
-			$response = new PicoPageResponse($output, $notFound);
+			$response = new PicoPageResponse($output, $notFound, $contentType);
 			return $response->addHeader('X-Pico-Cache', 'MISS');
 		} catch (WebsiteNotFoundException | WebsiteInvalidOwnerException $e) {
 			return new NotFoundResponse($this->l10n->t(

@@ -38,13 +38,15 @@ class PicoPageResponse extends Response
 	 *
 	 * @param string $output
 	 * @param bool   $notFound
+	 * @param string $contentType
 	 */
-	public function __construct(string $output, bool $notFound = false)
+	public function __construct(string $output, bool $notFound = false, string $contentType = 'text/html; charset=utf-8')
 	{
 		$this->output = $output;
 
 		parent::__construct();
 
+		$this->addHeader('Content-Type', $contentType);
 		$this->addHeader('Content-Disposition', 'inline; filename=""');
 		$this->setContentSecurityPolicy(new PicoContentSecurityPolicy());
 

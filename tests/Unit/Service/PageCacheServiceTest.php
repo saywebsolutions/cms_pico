@@ -130,7 +130,7 @@ class PageCacheServiceTest extends TestCase
 		$service->set('test_site', 'some/page', null, false, '<html>content</html>', false);
 
 		$this->assertSame(
-			['html' => '<html>content</html>', 'notFound' => false],
+			['html' => '<html>content</html>', 'notFound' => false, 'contentType' => 'text/html; charset=utf-8'],
 			$service->get('test_site', 'some/page', null, false)
 		);
 	}
@@ -156,7 +156,7 @@ class PageCacheServiceTest extends TestCase
 		$service->set('test_site', 'missing', null, false, '<html>404</html>', true);
 
 		$this->assertSame(
-			['html' => '<html>404</html>', 'notFound' => true],
+			['html' => '<html>404</html>', 'notFound' => true, 'contentType' => 'text/html; charset=utf-8'],
 			$service->get('test_site', 'missing', null, false)
 		);
 	}
@@ -272,5 +272,32 @@ class PageCacheServiceTest extends TestCase
 
 		$this->customDomains = '{"example.org": "test_site"}';
 		$this->assertNull($service->get('test_site', '', null, false));
+	}
+
+	public function testContentTypeIsStoredWithTheEntry(): void
+	{
+		$service = $this->createPageCacheService();
+
+		$service->set('test_site', 'sitemap.xml', null, false, '<urlset/>', false, 'application/xml; charset=utf-8');
+		$service->set('test_site', 'robots.txt', null, false, 'User-agent: *', false, 'text/plain; charset=utf-8');
+
+		$this->assertSame('application/xml; charset=utf-8', $service->get('test_site', 'sitemap.xml', null, false)['contentType']);
+		$this->assertSame('text/plain; charset=utf-8', $service->get('test_site', 'robots.txt', null, false)['contentType']);
+	}
+
+	public function testEntryWithoutContentTypeIsHtml(): void
+	{
+		$service = $this->createPageCacheService();
+
+		// an entry stored before content types were cached
+		$service->set('test_site', 'old', null, false, '<html>old</html>', false);
+		foreach ($this->cacheData as $key => $data) {
+			unset($data['contentType']);
+			$this->cacheData[$key] = $data;
+		}
+
+		$cached = $service->get('test_site', 'old', null, false);
+		$this->assertSame('<html>old</html>', $cached['html']);
+		$this->assertSame('text/html; charset=utf-8', $cached['contentType']);
 	}
 }

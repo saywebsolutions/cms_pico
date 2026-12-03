@@ -35,11 +35,15 @@ use OCA\CMSPico\Files\NodeInterface;
 use OCA\CMSPico\Model\Website;
 use OCA\CMSPico\Model\WebsiteRequest;
 use OCA\CMSPico\Pico\Core\Pico as PicoCore;
+use OCA\CMSPico\Pico\SitemapBuilder;
 use OCA\CMSPico\Service\PicoService;
 use OCP\Files\InvalidPathException;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use Symfony\Component\Yaml\Exception\ParseException;
+use Twig\Environment as TwigEnvironment;
+use Twig\Loader\ChainLoader as TwigChainLoader;
+use Twig\Loader\FilesystemLoader as TwigFilesystemLoader;
 
 class Pico extends PicoCore
 {
@@ -70,6 +74,24 @@ class Pico extends PicoCore
 	private ?WebsiteRequest $websiteRequest = null;
 
 	private ?Website $website = null;
+
+	/**
+	 * Documents every website has at its root unless the content brings its own page:
+	 * page ID => [ twig template shipped with the app, response content type ]
+	 */
+	private const BUILTIN_DOCUMENTS = [
+		'sitemap.xml' => [ '@cms_pico/sitemap.xml.twig', 'application/xml; charset=utf-8' ],
+		'robots.txt' => [ '@cms_pico/robots.txt.twig', 'text/plain; charset=utf-8' ],
+	];
+
+	/** @var string twig namespace of the templates shipped with the app */
+	private const TWIG_NAMESPACE = 'cms_pico';
+
+	/** @var string content type of regular pages */
+	private const HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
+
+	/** @var string|null page ID of the built-in document served by this request, if any */
+	private ?string $builtinDocument = null;
 
 	/**
 	 * Pico constructor.
@@ -150,9 +172,121 @@ class Pico extends PicoCore
 		if ($this->website !== null) {
 			$page = $this->currentPage['id'] ?? (string) $this->requestUrl;
 			$twigVariables['canonical_url'] = $this->website->getCanonicalUrl($page);
+
+			if ($this->builtinDocument !== null) {
+				$twigVariables['sitemap_url'] = $this->website->getCanonicalUrl('sitemap.xml');
+				$twigVariables['sitemap_entries'] = ($this->builtinDocument === 'sitemap.xml')
+					? (new SitemapBuilder($this->website))->getEntries($this->getPages() ?? [])
+					: [];
+			}
 		}
 
 		return $twigVariables;
+	}
+
+	/**
+	 * Renders built-in documents with the app's own templates, never with the theme's layout.
+	 *
+	 * @return string template name
+	 */
+	protected function getTwigTemplate()
+	{
+		if ($this->builtinDocument !== null) {
+			return self::BUILTIN_DOCUMENTS[$this->builtinDocument][0];
+		}
+
+		return parent::getTwigTemplate();
+	}
+
+	/**
+	 * Registers the app's templates directory as twig namespace "@cms_pico".
+	 *
+	 * @return TwigEnvironment|null
+	 */
+	public function getTwig()
+	{
+		$twig = parent::getTwig();
+		if ($twig === null) {
+			return null;
+		}
+
+		$templatesDir = dirname(__DIR__) . '/templates/pico';
+		$loader = $twig->getLoader();
+		if ($loader instanceof TwigFilesystemLoader) {
+			if (!in_array(self::TWIG_NAMESPACE, $loader->getNamespaces(), true)) {
+				$loader->addPath($templatesDir, self::TWIG_NAMESPACE);
+			}
+		} elseif (!($loader instanceof TwigChainLoader) || !$loader->exists('@' . self::TWIG_NAMESPACE . '/sitemap.xml.twig')) {
+			// a plugin replaced the loader; keep it and put the app's templates next to it
+			$appLoader = new TwigFilesystemLoader();
+			$appLoader->addPath($templatesDir, self::TWIG_NAMESPACE);
+			$twig->setLoader(new TwigChainLoader([ $appLoader, $loader ]));
+		}
+
+		return $twig;
+	}
+
+	/**
+	 * Serves the built-in sitemap.xml and robots.txt if the website's content has no such page.
+	 *
+	 * Pico takes its 404 path for these requests; instead of the 404 page, an empty page is
+	 * loaded and the document is rendered with the app's template.
+	 *
+	 * @param string $file path to requested (but not existing) file
+	 *
+	 * @return string raw contents
+	 */
+	public function load404Content($file)
+	{
+		$contentDir = $this->getConfig('content_dir');
+		$contentExt = $this->getConfig('content_ext');
+
+		foreach (self::BUILTIN_DOCUMENTS as $document => $_) {
+			if ($file === $contentDir . $document . $contentExt) {
+				$this->builtinDocument = $document;
+				return "---\n---\n";
+			}
+		}
+
+		return parent::load404Content($file);
+	}
+
+	/**
+	 * A built-in document is a found page, not a 404.
+	 *
+	 * @return bool
+	 */
+	public function is404Content()
+	{
+		if ($this->builtinDocument !== null) {
+			return false;
+		}
+
+		return parent::is404Content();
+	}
+
+	/**
+	 * Returns the page ID of the built-in document served by this request, or null.
+	 *
+	 * @return string|null
+	 */
+	public function getBuiltinDocument(): ?string
+	{
+		return $this->builtinDocument;
+	}
+
+	/**
+	 * Returns the content type of the rendered output.
+	 *
+	 * @return string
+	 */
+	public function getResponseContentType(): string
+	{
+		if ($this->builtinDocument !== null) {
+			return self::BUILTIN_DOCUMENTS[$this->builtinDocument][1];
+		}
+
+		return self::HTML_CONTENT_TYPE;
 	}
 
 	/**
