@@ -1,6 +1,8 @@
 <article class="post">
     <h2><a href="{{ page.url }}">{{ page.title }}</a></h2>
-    <p class="date">{{ page.date_formatted }}</p>
+    {%- set item_time = page.time is defined ? page.time : page.date %}
+    {%- set item_iso = item_time ? (item_time|date('H:i:s') == '00:00:00' ? item_time|date('Y-m-d') : item_time|date('c')) : '' %}
+    <p class="date"><time{% if item_iso %} datetime="{{ item_iso|e('html_attr') }}"{% endif %}>{{ page.date_formatted }}</time></p>
     {% if page.description %}
     <p class="excerpt">{{ page.description }}</p>
     {% endif %}

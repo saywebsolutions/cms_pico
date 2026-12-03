@@ -261,6 +261,7 @@ footer a {
     color: var(--color-link);
 }
 
+main > .date,
 .blog-posts .post .date {
     font-size: 0.85rem;
     color: var(--color-date);

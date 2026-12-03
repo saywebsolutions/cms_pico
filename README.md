@@ -92,7 +92,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 - [ ] **RSS/Atom feed** — generate a feed from blog posts (template-driven, like `blog-index`)
 - [x] **SEO meta** — OpenGraph/Twitter card tags, canonical URLs, meta descriptions from front matter. No `og:image` yet: pages have no image field
-- [ ] **Structured data** — `BlogPosting` JSON-LD and a `<time>` element on posts
+- [x] **Structured data** — `BlogPosting` JSON-LD and a `<time>` element on posts
 - [x] **Sitemap.xml and robots.txt** — sitemap auto-generated from published pages, robots.txt pointing to it. Every website answers `/sitemap.xml` and `/robots.txt` from Pico's page list with the app's own templates (any theme), with canonical (custom-domain) URLs, leaving out `_`-prefixed, `Robots: noindex`, 404 and access-restricted pages (`Hidden: true` only keeps a page out of the menu); a `sitemap.xml.md` or `robots.txt.md` in the content replaces the built-in one
 - [x] **Tags/categories** — front matter tags, tag archive pages (`blog-tag`/`blog-tags` templates), tag links on posts
 - [x] **No stale "not found" in the page cache** — a page requested just before it was published stayed a cached 404 until the cache was flushed (seen 2026-12-03 with `/fr`; the cache key was computed again after rendering, so a page rendered from the old content was stored under the new content's etag)
@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Blog posts in the default theme carry `BlogPosting` structured data (JSON-LD) and show their date as a `<time datetime>` element, also in the blog list
 - **2026-12-03** — Sitemap: pages with `Hidden: true` (such as the home page) are listed; pages with `Robots: noindex` are not
 - **2026-12-03** — `sitemap.xml` and `robots.txt` for every website, built from the published pages
 - **2026-12-03** — A page whose render meets a locked content file is tried again; if it stays locked the answer is `503` with `Retry-After` instead of `500`

@@ -33,12 +33,12 @@ class DefaultThemeTest extends TestCase
 	private const THEME_DIR = __DIR__ . '/../../../appdata/themes/default/';
 
 	/** Verbatim copies of the templates as they were before the language support. */
-	private const TEMPLATES = ['base', 'index', 'search', 'blog-tag', 'partials/nav', 'partials/post-item'];
+	private const TEMPLATES = ['base', 'index', 'search', 'blog-index', 'blog-tags', 'blog-tag', 'partials/nav', 'partials/post-item'];
 
 	/**
 	 * Renders a real template of the default theme.
 	 */
-	private function render(string $template, array $variables): string
+	private function render(string $template, array $variables, array $pages = []): string
 	{
 		$templates = [];
 		foreach (self::TEMPLATES as $name) {
@@ -51,8 +51,8 @@ class DefaultThemeTest extends TestCase
 		$twig->addFilter(new TwigFilter('sort_by', function ($items) {
 			return $items;
 		}));
-		$twig->addFunction(new TwigFunction('pages', function (string $start = '') {
-			return [];
+		$twig->addFunction(new TwigFunction('pages', function (string $start = '') use ($pages) {
+			return $start === 'blog' ? $pages : [];
 		}));
 
 		return $twig->render($template . '.twig', $variables);
@@ -923,5 +923,219 @@ class DefaultThemeTest extends TestCase
 		$this->assertGreaterThanOrEqual(8, count(array_filter($printed[1], fn ($v) => (bool) preg_match('/lang|code|path|pages\[/', $v))));
 		$this->assertStringContainsString('<html lang="{{ lang|e(\'html_attr\') }}">', $source);
 		$this->assertStringContainsString('aria-label="{{ lang_texts.toggle|e(\'html_attr\') }}"', $source);
+	}
+
+	private const POST = [
+		'current_page' => ['id' => 'blog/post'],
+		'canonical_url' => 'https://example.com/blog/post',
+		'site_title' => 'Site',
+		'meta' => [
+			'title' => 'A post',
+			'description' => 'About <b>it</b>',
+			'author' => 'Ann Author',
+			'date' => '2026-01-02',
+			'time' => 1767312000,
+			'date_formatted' => '02/01/2026',
+		],
+		'config' => ['csp_nonce' => 'n0nce', 'author' => 'Site Author'],
+	];
+
+	/** @return array[] the decoded JSON-LD blocks of the head */
+	private function jsonLd(string $html): array
+	{
+		$head = substr($html, 0, (int) strpos($html, '</head>'));
+		$this->assertSame(
+			substr_count($html, 'application/ld+json'),
+			substr_count($head, 'application/ld+json'),
+			'JSON-LD outside <head>'
+		);
+		preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $head, $matches);
+		$blocks = [];
+		foreach ($matches[1] as $json) {
+			$blocks[] = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+		}
+		return $blocks;
+	}
+
+	public function testPostHasOneBlogPostingWithThePageValues(): void
+	{
+		$blocks = $this->jsonLd($this->render('index', self::POST));
+
+		$this->assertCount(1, $blocks);
+		$this->assertSame([
+			'@context' => 'https://schema.org',
+			'@type' => 'BlogPosting',
+			'headline' => 'A post',
+			'description' => 'About it',
+			'datePublished' => '2026-01-02',
+			'author' => ['@type' => 'Person', 'name' => 'Ann Author'],
+			'url' => 'https://example.com/blog/post',
+			'mainEntityOfPage' => 'https://example.com/blog/post',
+			'inLanguage' => 'en',
+		], $blocks[0]);
+	}
+
+	public function testBlogPostingFollowsThePageLanguageAndSiteAuthor(): void
+	{
+		$variables = self::POST;
+		$variables['current_page'] = ['id' => 'fr/blog/post'];
+		unset($variables['meta']['author']);
+		$blocks = $this->jsonLd($this->render('index', $variables));
+
+		$this->assertSame('fr', $blocks[0]['inLanguage']);
+		$this->assertSame(['@type' => 'Person', 'name' => 'Site Author'], $blocks[0]['author']);
+
+		$variables['current_page'] = ['id' => 'es/post'];
+		$this->assertSame('es', $this->jsonLd($this->render('index', $variables))[0]['inLanguage']);
+	}
+
+	public function testBlogPostingLeavesOutWhatThePageLacks(): void
+	{
+		foreach ([null, ''] as $missing) {
+			$variables = self::POST;
+			$variables['canonical_url'] = $missing;
+			$variables['config'] = ['csp_nonce' => 'n0nce', 'author' => $missing];
+			$variables['meta']['title'] = $missing;
+			$variables['meta']['description'] = $missing;
+			$variables['meta']['author'] = $missing;
+			$blocks = $this->jsonLd($this->render('index', $variables));
+
+			$this->assertCount(1, $blocks);
+			$this->assertSame([
+				'@context' => 'https://schema.org',
+				'@type' => 'BlogPosting',
+				'datePublished' => '2026-01-02',
+				'inLanguage' => 'en',
+			], $blocks[0]);
+		}
+
+		$variables = self::POST;
+		unset($variables['canonical_url'], $variables['config'], $variables['meta']['title'],
+			$variables['meta']['description'], $variables['meta']['author']);
+		$this->assertSame(
+			['@context', '@type', 'datePublished', 'inLanguage'],
+			array_keys($this->jsonLd($this->render('index', $variables))[0])
+		);
+
+		$variables = self::POST;
+		$variables['meta']['description'] = '<br>';
+		$this->assertArrayNotHasKey('description', $this->jsonLd($this->render('index', $variables))[0]);
+	}
+
+	public function testDateWithTimeOfDayIsFullIso8601(): void
+	{
+		$variables = self::POST;
+		$variables['meta']['date'] = '2026-01-02 10:30:00';
+		$variables['meta']['time'] = (new \DateTimeImmutable('2026-01-02 10:30:00'))->getTimestamp();
+		$html = $this->render('index', $variables);
+		$expected = (new \DateTimeImmutable('2026-01-02 10:30:00'))->format('c');
+
+		$this->assertMatchesRegularExpression('/^2026-01-02T10:30:00[+-]\d\d:\d\d$/', $expected);
+		$this->assertSame($expected, $this->jsonLd($html)[0]['datePublished']);
+		$this->assertSame(1, preg_match('#<time datetime="([^"]*)">02/01/2026</time>#', $html, $match));
+		$this->assertSame($expected, html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5));
+	}
+
+	public function testDateWithoutPicoTimeUsesTheRawDate(): void
+	{
+		$variables = self::POST;
+		unset($variables['meta']['time']);
+		$html = $this->render('index', $variables);
+
+		$this->assertSame('2026-01-02', $this->jsonLd($html)[0]['datePublished']);
+		$this->assertStringContainsString('<time datetime="2026-01-02">02/01/2026</time>', $html);
+	}
+
+	public function testPostShowsTheDateAsTimeElementUnderTheTitle(): void
+	{
+		$html = $this->render('index', self::POST);
+
+		$this->assertSame(1, substr_count($html, '<time'));
+		$this->assertMatchesRegularExpression(
+			'#<h1>A post</h1>\s*<p class="date"><time datetime="2026-01-02">02/01/2026</time></p>#',
+			$html
+		);
+	}
+
+	public function testPageWithoutDateHasNoBlogPostingAndNoTime(): void
+	{
+		foreach ([null, ''] as $date) {
+			$variables = self::POST;
+			$variables['meta']['date'] = $date;
+			$variables['meta']['time'] = '';
+			$variables['meta']['date_formatted'] = '';
+			$html = $this->render('index', $variables);
+
+			$this->assertStringNotContainsString('ld+json', $html);
+			$this->assertStringNotContainsString('BlogPosting', $html);
+			$this->assertStringNotContainsString('<time', $html);
+		}
+		$this->assertStringNotContainsString('ld+json', $this->render('base', self::POST));
+	}
+
+	public function testNonPostTemplatesHaveNoBlogPosting(): void
+	{
+		foreach (['blog-index', 'blog-tags', 'blog-tag', 'search'] as $template) {
+			$html = $this->render($template, self::POST);
+			$this->assertStringNotContainsString('ld+json', $html, $template);
+			$this->assertStringNotContainsString('BlogPosting', $html, $template);
+		}
+	}
+
+	public function testHostileTitleCannotBreakOut(): void
+	{
+		$hostile = '"</script><script>alert(1)</script>&';
+		$variables = self::POST;
+		$variables['meta']['title'] = $hostile;
+		$variables['meta']['description'] = $hostile . "'";
+		$variables['meta']['author'] = $hostile;
+		$variables['canonical_url'] = 'https://example.com/"</script>&';
+		$html = $this->render('index', $variables);
+		$clean = $this->render('index', self::POST);
+
+		$this->assertSame(substr_count($clean, '<script'), substr_count($html, '<script'));
+		$this->assertSame(substr_count($clean, '</script>'), substr_count($html, '</script>'));
+		$this->assertStringNotContainsString('alert(1)</script>', $html);
+
+		$block = $this->jsonLd($html)[0];
+		$this->assertSame($hostile, $block['headline']);
+		$this->assertSame('"alert(1)&\'', $block['description']);
+		$this->assertSame($hostile, $block['author']['name']);
+		$this->assertSame('https://example.com/"</script>&', $block['url']);
+
+		preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $match);
+		$this->assertStringContainsString('\\u0022\\u003C/script\\u003E', $match[1]);
+		foreach (['<', '>', '&', "'"] as $char) {
+			$this->assertStringNotContainsString($char, $match[1]);
+		}
+	}
+
+	public function testJsonLdIsADataBlockWithoutNewInlineCode(): void
+	{
+		$html = $this->render('index', self::POST);
+		$before = $this->render('index', ['meta' => ['date' => ''] + self::POST['meta']] + self::POST);
+
+		$this->assertSame(1, substr_count($html, '<script type="application/ld+json">'));
+		preg_match_all('#<script(?! type="application/ld\+json")[^>]*>#', $html, $executable);
+		preg_match_all('#<script[^>]*>#', $before, $executableBefore);
+		$this->assertSame($executableBefore[0], $executable[0]);
+		$this->assertSame(0, preg_match('/<[^>]+\son[a-z]+=/i', $html), 'inline event handler attribute found');
+	}
+
+	public function testPostItemShowsTheDateAsTimeElement(): void
+	{
+		$pages = [
+			['url' => '/blog/a', 'title' => 'A', 'date' => '2026-01-02', 'time' => 1767312000, 'date_formatted' => 'Jan 2', 'meta' => ['date' => '2026-01-02']],
+			['url' => '/blog/b', 'title' => 'B', 'date' => '2026-01-03 10:30:00',
+				'time' => (new \DateTimeImmutable('2026-01-03 10:30:00'))->getTimestamp(), 'date_formatted' => 'Jan 3',
+				'meta' => ['date' => '2026-01-03 10:30:00']],
+		];
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog']], $pages);
+
+		$this->assertStringContainsString('<p class="date"><time datetime="2026-01-02">Jan 2</time></p>', $html);
+		$iso = (new \DateTimeImmutable('2026-01-03 10:30:00'))->format('c');
+		$this->assertSame(1, preg_match('#<time datetime="([^"]*)">Jan 3</time>#', $html, $match));
+		$this->assertSame($iso, html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5));
+		$this->assertStringNotContainsString('ld+json', $html);
 	}
 }

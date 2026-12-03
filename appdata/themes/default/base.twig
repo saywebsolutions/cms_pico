@@ -15,6 +15,10 @@
         {%- set lang_alternates = lang_alternates|merge({(code): candidate}) -%}
     {%- endif -%}
 {%- endfor -%}
+{#- The page date for machines: YYYY-MM-DD without a time of day, otherwise ISO 8601 with offset. index.twig sets
+    is_post; only then does the head carry a BlogPosting. -#}
+{%- set post_time = meta.time is defined ? meta.time : meta.date -%}
+{%- set date_iso = post_time ? (post_time|date('H:i:s') == '00:00:00' ? post_time|date('Y-m-d') : post_time|date('c')) : '' -%}
 <!DOCTYPE html>
 <html lang="{{ lang|e('html_attr') }}">
 <head>
@@ -57,6 +61,16 @@
     <meta property="og:type" content="{{ (meta.date ? 'article' : 'website')|e('html_attr') }}">
     <meta property="og:locale" content="{{ {en: 'en_US', fr: 'fr_FR', es: 'es_ES'}[lang]|e('html_attr') }}">
     <meta name="twitter:card" content="summary">
+    {% if is_post and meta.date -%}
+        {%- set ld = {'@context': 'https://schema.org', '@type': 'BlogPosting'} %}
+        {%- if meta.title %}{% set ld = ld|merge({headline: meta.title}) %}{% endif %}
+        {%- if meta.description|striptags %}{% set ld = ld|merge({description: meta.description|striptags}) %}{% endif %}
+        {%- if date_iso %}{% set ld = ld|merge({datePublished: date_iso}) %}{% endif %}
+        {%- if meta.author or config.author %}{% set ld = ld|merge({author: {'@type': 'Person', name: meta.author ?: config.author}}) %}{% endif %}
+        {%- if canonical_url %}{% set ld = ld|merge({url: canonical_url, mainEntityOfPage: canonical_url}) %}{% endif %}
+        {%- set ld = ld|merge({inLanguage: lang}) -%}
+    <script type="application/ld+json">{{ ld|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT') b-or constant('JSON_UNESCAPED_SLASHES'))|raw }}</script>
+    {% endif %}
     <script nonce="{{ config.csp_nonce }}">
         try {
             const theme = localStorage.getItem('theme');
