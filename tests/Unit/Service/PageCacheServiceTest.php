@@ -234,6 +234,21 @@ class PageCacheServiceTest extends TestCase
 		$this->assertNull($service->get('test_site', '', null, false));
 	}
 
+	public function testContentChangeDuringRenderIsNotServed(): void
+	{
+		// ticket #12: one request looks up, renders, stores; the content changes while it renders
+		$service = $this->createPageCacheService();
+
+		$this->assertNull($service->get('test_site', 'fr', null, false));
+
+		$this->websiteEtag = 'etag-2';
+
+		$service->set('test_site', 'fr', null, false, '<html>404</html>', true);
+
+		// the next request sees the new content's etag and must not get the page rendered from the old content
+		$this->assertNull($service->get('test_site', 'fr', null, false));
+	}
+
 	public function testPagesAreCachedIndependently(): void
 	{
 		$service = $this->createPageCacheService();

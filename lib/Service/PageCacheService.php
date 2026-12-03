@@ -53,6 +53,15 @@ class PageCacheService
 	private WebsitesService $websitesService;
 	private ContentSecurityPolicyNonceManager $nonceManager;
 
+	/**
+	 * The last lookup of get(): its arguments and its key (null if not cacheable).
+	 * set() stores under that key, so a page is cached under the key computed
+	 * before it was rendered.
+	 *
+	 * @var array{0: array, 1: string|null}|null
+	 */
+	private ?array $lookup = null;
+
 	public function __construct(
 		ICacheFactory $cacheFactory,
 		IRequest $request,
@@ -80,6 +89,7 @@ class PageCacheService
 	public function get(string $site, string $page, ?string $viewer, bool $proxyRequest): ?array
 	{
 		$key = $this->getKey($site, $page, $viewer, $proxyRequest);
+		$this->lookup = [ [ $site, $page, $viewer, $proxyRequest ], $key ];
 		if ($key === null) {
 			return null;
 		}
@@ -98,6 +108,8 @@ class PageCacheService
 	/**
 	 * Stores a rendered page; no-op for non-cacheable requests.
 	 *
+	 * Uses the key computed by the preceding get() for the same arguments.
+	 *
 	 * @param string      $site
 	 * @param string      $page
 	 * @param string|null $viewer
@@ -113,7 +125,13 @@ class PageCacheService
 		string $html,
 		bool $notFound
 	): void {
-		$key = $this->getKey($site, $page, $viewer, $proxyRequest);
+		// store under the key the lookup used: if the content changed while the page was
+		// rendered, the entry lands under the old etag's key, where no later lookup goes
+		[ $lookup, $key ] = $this->lookup ?? [ null, null ];
+		$this->lookup = null;
+		if ($lookup !== [ $site, $page, $viewer, $proxyRequest ]) {
+			$key = $this->getKey($site, $page, $viewer, $proxyRequest);
+		}
 		if ($key === null) {
 			return;
 		}
