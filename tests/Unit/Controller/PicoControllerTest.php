@@ -267,6 +267,36 @@ class PicoControllerTest extends TestCase
 		$this->assertSame('application/xml; charset=utf-8', $response->getHeaders()['Content-Type'] ?? null);
 	}
 
+	public function testUnpublishedPageIsNotFoundAndCachedUntilTheNextPublishTime(): void
+	{
+		$publishTime = 1796000000;
+		$this->websitesService->method('getPage')->willReturnCallback(function () use ($publishTime) {
+			// Pico answers an unpublished page with the website's 404 page
+			$picoPage = $this->createMock(PicoPage::class);
+			$picoPage->method('render')->willReturn('<html>not found</html>');
+			$picoPage->method('is404Content')->willReturn(true);
+			$picoPage->method('getContentType')->willReturn('text/html; charset=utf-8');
+			$picoPage->method('getNextPublishTime')->willReturn($publishTime);
+			return $picoPage;
+		});
+
+		$this->pageCacheService->expects($this->once())->method('set')->with(
+			'test_site',
+			'blog/later',
+			null,
+			false,
+			'<html>not found</html>',
+			true,
+			'text/html; charset=utf-8',
+			$publishTime
+		);
+
+		$response = $this->createController()->getPage('test_site', 'blog/later');
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+		$this->assertSame('<html>not found</html>', $response->render());
+	}
+
 	private function createAsset(string $name, string $mimeType, string $content): PicoAsset
 	{
 		$asset = $this->createMock(PicoAsset::class);

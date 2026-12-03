@@ -29,6 +29,7 @@ use OCA\CMSPico\Model\WebsiteCore;
 use OCA\CMSPico\Service\ConfigService;
 use OCA\CMSPico\Service\PageCacheService;
 use OCA\CMSPico\Service\WebsitesService;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\Folder;
 use OCP\ICache;
 use OCP\ICacheFactory;
@@ -62,9 +63,16 @@ class PageCacheServiceTest extends TestCase
 	/** @var int */
 	private $websiteType = WebsiteCore::TYPE_PUBLIC;
 
+	/** @var array<string,int> TTLs the entries were stored with */
+	private array $cacheTtls = [];
+
+	/** @var int current time of the time factory */
+	private int $now = 1796000000;
+
 	protected function setUp(): void
 	{
 		$this->cacheData = [];
+		$this->cacheTtls = [];
 
 		$this->request = $this->createMock(IRequest::class);
 		$this->request->method('getMethod')->willReturn('GET');
@@ -106,18 +114,25 @@ class PageCacheServiceTest extends TestCase
 		$cache->method('get')->willReturnCallback(function (string $key) {
 			return $this->cacheData[$key] ?? null;
 		});
-		$cache->method('set')->willReturnCallback(function (string $key, $value) {
+		$cache->method('set')->willReturnCallback(function (string $key, $value, int $ttl = 0) {
 			$this->cacheData[$key] = $value;
+			$this->cacheTtls[$key] = $ttl;
 			return true;
 		});
 		$cacheFactory->method('createDistributed')->willReturn($cache);
+
+		$timeFactory = $this->createMock(ITimeFactory::class);
+		$timeFactory->method('getTime')->willReturnCallback(function (): int {
+			return $this->now;
+		});
 
 		return new PageCacheService(
 			$cacheFactory,
 			$this->request,
 			$this->configService,
 			$this->websitesService,
-			$this->nonceManager
+			$this->nonceManager,
+			$timeFactory
 		);
 	}
 
@@ -299,5 +314,47 @@ class PageCacheServiceTest extends TestCase
 		$cached = $service->get('test_site', 'old', null, false);
 		$this->assertSame('<html>old</html>', $cached['html']);
 		$this->assertSame('text/html; charset=utf-8', $cached['contentType']);
+	}
+
+	public function testWithoutScheduledPagesTheLifetimeIsADay(): void
+	{
+		$service = $this->createPageCacheService();
+
+		$service->set('test_site', 'blog', null, false, '<html>blog</html>', false);
+
+		$this->assertSame([ 86400 ], array_values($this->cacheTtls));
+		$this->now += 86399;
+		$this->assertNotNull($service->get('test_site', 'blog', null, false));
+	}
+
+	public function testEntryRenderedBeforeAScheduledTimeIsNotServedAfterIt(): void
+	{
+		$service = $this->createPageCacheService();
+		$publishTime = $this->now + 3600;
+
+		// the blog index without the scheduled post, and the scheduled post's 404
+		$service->set('test_site', 'blog', null, false, '<html>blog</html>', false, 'text/html; charset=utf-8', $publishTime);
+		$service->set('test_site', 'blog/later', null, false, '<html>404</html>', true, 'text/html; charset=utf-8', $publishTime);
+		$this->assertSame([ 3600, 3600 ], array_values($this->cacheTtls));
+
+		$this->now = $publishTime - 1;
+		$this->assertSame('<html>blog</html>', $service->get('test_site', 'blog', null, false)['html']);
+		$this->assertTrue($service->get('test_site', 'blog/later', null, false)['notFound']);
+
+		$this->now = $publishTime;
+		$this->assertNull($service->get('test_site', 'blog', null, false));
+		$this->assertNull($service->get('test_site', 'blog/later', null, false));
+	}
+
+	public function testLifetimeStaysWithinBounds(): void
+	{
+		$service = $this->createPageCacheService();
+
+		$service->set('test_site', 'far', null, false, 'far', false, 'text/html; charset=utf-8', $this->now + 7 * 86400);
+		$service->set('test_site', 'past', null, false, 'past', false, 'text/html; charset=utf-8', $this->now - 5);
+
+		$this->assertSame([ 86400, 1 ], array_values($this->cacheTtls));
+		$this->assertNotNull($service->get('test_site', 'far', null, false));
+		$this->assertNull($service->get('test_site', 'past', null, false));
 	}
 }

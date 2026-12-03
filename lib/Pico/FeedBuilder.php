@@ -44,11 +44,12 @@ class FeedBuilder
 	/**
 	 * Returns the feed entries for the given pages, newest first.
 	 *
-	 * @param array[] $pages Pico's page list (see Pico::getPages())
+	 * @param array[]  $pages Pico's page list (see Pico::getPages())
+	 * @param int|null $now   current timestamp (defaults to time())
 	 *
 	 * @return array<int, array{title: string, url: string, updated: string, summary: string|null}>
 	 */
-	public function getEntries(array $pages): array
+	public function getEntries(array $pages, ?int $now = null): array
 	{
 		$posts = [];
 		foreach ($pages as $id => $page) {
@@ -59,7 +60,7 @@ class FeedBuilder
 				continue;
 			}
 
-			if (!PublicPages::isListed($id, $page)) {
+			if (!PublicPages::isListed($id, $page, $now)) {
 				continue;
 			}
 
@@ -110,19 +111,20 @@ class FeedBuilder
 	 * @param array[]     $pages     Pico's page list (see Pico::getPages())
 	 * @param string      $siteTitle the website's title
 	 * @param string|null $author    the configured author, if any
+	 * @param int|null    $now       current timestamp (defaults to time())
 	 *
 	 * @return array{title: string, url: string, home_url: string, updated: string, author: string, entries: array}
 	 */
-	public function getFeed(array $pages, string $siteTitle, ?string $author): array
+	public function getFeed(array $pages, string $siteTitle, ?string $author, ?int $now = null): array
 	{
-		$entries = $this->getEntries($pages);
+		$entries = $this->getEntries($pages, $now);
 		$author = ($author !== null) ? trim($author) : '';
 
 		return [
 			'title' => $siteTitle,
 			'url' => $this->website->getCanonicalUrl('feed'),
 			'home_url' => $this->website->getCanonicalUrl(''),
-			'updated' => $entries ? $entries[0]['updated'] : date(DATE_ATOM, time()),
+			'updated' => $entries ? $entries[0]['updated'] : date(DATE_ATOM, $now ?? time()),
 			'author' => ($author !== '') ? $author : $siteTitle,
 			'entries' => $entries,
 		];

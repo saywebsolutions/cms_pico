@@ -42,17 +42,18 @@ class SitemapBuilder
 	/**
 	 * Returns the sitemap entries for the given pages, in Pico's order.
 	 *
-	 * @param array[] $pages Pico's page list (see Pico::getPages())
+	 * @param array[]  $pages Pico's page list (see Pico::getPages())
+	 * @param int|null $now   current timestamp (defaults to time())
 	 *
 	 * @return array<int, array{loc: string, lastmod: string|null}>
 	 */
-	public function getEntries(array $pages): array
+	public function getEntries(array $pages, ?int $now = null): array
 	{
 		$entries = [];
 		foreach ($pages as $id => $page) {
 			$id = (string) ($page['id'] ?? $id);
 
-			if (!PublicPages::isListed($id, $page)) {
+			if (!PublicPages::isListed($id, $page, $now)) {
 				continue;
 			}
 

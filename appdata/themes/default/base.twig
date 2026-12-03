@@ -107,6 +107,9 @@
     </header>
 
     <main>
+        {% if page_status %}
+        <p class="page-status" role="note">{{ page_status.state == 'draft' ? 'Draft' : 'Scheduled for ' ~ page_status.date_formatted }}</p>
+        {% endif %}
         {% block content %}{% endblock %}
     </main>
 

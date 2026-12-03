@@ -98,7 +98,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **No stale "not found" in the page cache** — a page requested just before it was published stayed a cached 404 until the cache was flushed (seen 2026-12-03 with `/fr`; the cache key was computed again after rendering, so a page rendered from the old content was stored under the new content's etag)
 - [x] **No 500 when a content file is locked** — under many parallel renders Nextcloud sometimes refuses the short read lock on a content file (`LockedException`; seen 2026-12-03 while a crawler requested many pages at once). The render is now tried again a few times (about a second in all); if the file is still locked, the answer is `503` with `Retry-After` instead of `500`, and nothing goes into the page cache
 - [ ] **Pagination** — paginate the blog index beyond N posts
-- [ ] **Drafts & scheduling** — hide `draft: true` and future-dated posts from index and search
+- [x] **Drafts & scheduling** — put `Draft: true` in a page's front matter to keep it unpublished, or give it a future `Date` (website's timezone; a date alone means 00:00) to publish it then. Unpublished pages are left out of the blog index, tags, search, sitemap and feed and answer `404` to visitors; the website's owner, logged in, sees them with a "Draft" or "Scheduled for …" note. Cached pages expire when the next scheduled page is due
 
 ### Phase 2 — Theme & content polish
 
@@ -129,6 +129,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Drafts and scheduled posts: a page with `Draft: true` or a future `Date` is hidden from visitors everywhere (blog index, tags, search, sitemap, feed; its address answers `404`) until it is published, while the logged-in owner can preview it with a note
 - **2026-12-03** — Favicon: a website's `assets/favicon.png` or `favicon.ico` is linked in the head of the default theme's pages, and `/favicon.ico` answers with the `.ico` or `.png` file, or an empty `404` instead of a rendered page
 - **2026-12-03** — Atom feed of the 20 newest posts at `/feed` for every website, announced in the head of every page
 - **2026-12-03** — A post dated without a time of day (`Date: 2021-02-05`) shows that day in the website's timezone, also west of UTC, instead of the previous day or an invented time of day

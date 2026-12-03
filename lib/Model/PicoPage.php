@@ -116,6 +116,20 @@ class PicoPage
 		return 'text/html; charset=utf-8';
 	}
 
+	/**
+	 * Returns the earliest time a page of the website dated in the future gets published, or null.
+	 *
+	 * @return int|null timestamp
+	 */
+	public function getNextPublishTime(): ?int
+	{
+		if ($this->pico instanceof \OCA\CMSPico\Pico) {
+			return $this->pico->getNextPublishTime();
+		}
+
+		return null;
+	}
+
 	public function render(): string
 	{
 		return $this->output;

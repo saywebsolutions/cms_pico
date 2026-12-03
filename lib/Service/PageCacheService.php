@@ -24,6 +24,7 @@ namespace OCA\CMSPico\Service;
 
 use OC\Security\CSP\ContentSecurityPolicyNonceManager;
 use OCA\CMSPico\Model\WebsiteCore;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\ICache;
 use OCP\ICacheFactory;
 use OCP\IRequest;
@@ -41,6 +42,9 @@ use OCP\IRequest;
  * time is stored with the entry and replaced with the current request's
  * nonce on every hit, so cached responses keep a valid, request-specific
  * CSP.
+ *
+ * A page rendered while a page of the website is scheduled for later expires when that page gets
+ * published, so lists show it and its address stops answering 404 right away.
  */
 class PageCacheService
 {
@@ -55,6 +59,7 @@ class PageCacheService
 	private ConfigService $configService;
 	private WebsitesService $websitesService;
 	private ContentSecurityPolicyNonceManager $nonceManager;
+	private ?ITimeFactory $timeFactory;
 
 	/**
 	 * The last lookup of get(): its arguments and its key (null if not cacheable).
@@ -70,13 +75,25 @@ class PageCacheService
 		IRequest $request,
 		ConfigService $configService,
 		WebsitesService $websitesService,
-		ContentSecurityPolicyNonceManager $nonceManager
+		ContentSecurityPolicyNonceManager $nonceManager,
+		?ITimeFactory $timeFactory = null
 	) {
 		$this->cache = $cacheFactory->createDistributed('cms_pico.pages');
 		$this->request = $request;
 		$this->configService = $configService;
 		$this->websitesService = $websitesService;
 		$this->nonceManager = $nonceManager;
+		$this->timeFactory = $timeFactory;
+	}
+
+	/**
+	 * Returns the current timestamp.
+	 *
+	 * @return int
+	 */
+	private function getTime(): int
+	{
+		return ($this->timeFactory !== null) ? $this->timeFactory->getTime() : time();
 	}
 
 	/**
@@ -87,7 +104,8 @@ class PageCacheService
 	 * @param string|null $viewer
 	 * @param bool        $proxyRequest
 	 *
-	 * Entries stored before content types were cached are returned as HTML.
+	 * Entries stored before content types were cached are returned as HTML. Entries past their
+	 * expiry time (see set()) are misses.
 	 *
 	 * @return array{html: string, notFound: bool, contentType: string}|null
 	 */
@@ -101,6 +119,9 @@ class PageCacheService
 
 		$data = $this->cache->get($key);
 		if (!is_array($data) || !isset($data['html'], $data['nonce'], $data['notFound'])) {
+			return null;
+		}
+		if (isset($data['expires']) && is_int($data['expires']) && ($this->getTime() >= $data['expires'])) {
 			return null;
 		}
 
@@ -125,6 +146,8 @@ class PageCacheService
 	 * @param string      $html
 	 * @param bool        $notFound
 	 * @param string      $contentType
+	 * @param int|null    $expiresAt   time the entry must not be served from anymore (the next time a
+	 *                                 scheduled page gets published), null for none
 	 */
 	public function set(
 		string $site,
@@ -133,7 +156,8 @@ class PageCacheService
 		bool $proxyRequest,
 		string $html,
 		bool $notFound,
-		string $contentType = self::DEFAULT_CONTENT_TYPE
+		string $contentType = self::DEFAULT_CONTENT_TYPE,
+		?int $expiresAt = null
 	): void {
 		// store under the key the lookup used: if the content changed while the page was
 		// rendered, the entry lands under the old etag's key, where no later lookup goes
@@ -151,7 +175,8 @@ class PageCacheService
 			'nonce' => $this->nonceManager->getNonce(),
 			'notFound' => $notFound,
 			'contentType' => $contentType,
-		], self::CACHE_TTL);
+			'expires' => $expiresAt,
+		], ($expiresAt !== null) ? max(1, min(self::CACHE_TTL, $expiresAt - $this->getTime())) : self::CACHE_TTL);
 	}
 
 	/**

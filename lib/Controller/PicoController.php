@@ -155,6 +155,7 @@ class PicoController extends Controller
 					$output = $picoPage->render();
 					$notFound = $picoPage->is404Content();
 					$contentType = $picoPage->getContentType();
+					$nextPublishTime = $picoPage->getNextPublishTime();
 					break;
 				} catch (LockedException $e) {
 					// a content file is locked for a moment (e.g. many parallel renders); try again shortly
@@ -168,7 +169,16 @@ class PicoController extends Controller
 				}
 			}
 
-			$this->pageCacheService->set($site, $page, $userId, $proxyRequest, $output, $notFound, $contentType);
+			$this->pageCacheService->set(
+				$site,
+				$page,
+				$userId,
+				$proxyRequest,
+				$output,
+				$notFound,
+				$contentType,
+				$nextPublishTime
+			);
 
 			$response = new PicoPageResponse($output, $notFound, $contentType);
 			return $response->addHeader('X-Pico-Cache', 'MISS');

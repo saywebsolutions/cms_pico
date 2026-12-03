@@ -445,7 +445,8 @@ class Pico
         $hiddenFileRegex = '/(?:^|\/)(?:_|404' . preg_quote($this->getConfig('content_ext'), '/') . '$)/';
         if (is_file($this->requestFile) && !preg_match($hiddenFileRegex, $requestedPageId)) {
             $this->rawContent = $this->loadFileContent($this->requestFile);
-        } else {
+        }
+        if (($this->rawContent === null) || !$this->isContentAvailable($this->requestFile, $this->rawContent)) {
             $this->triggerEvent('on404ContentLoading');
 
             $serverProtocol = !empty($_SERVER['SERVER_PROTOCOL']) ? $_SERVER['SERVER_PROTOCOL'] : 'HTTP/1.1';
@@ -1321,6 +1322,20 @@ class Pico
     }
 
     /**
+     * Returns whether an existing requested file may be served; if not, Pico
+     * answers the request like one for a file that doesn't exist (404)
+     *
+     * @param string $file       path to the requested file
+     * @param string $rawContent raw contents of the requested file
+     *
+     * @return bool TRUE to serve the file, FALSE to serve the 404 page
+     */
+    protected function isContentAvailable($file, $rawContent)
+    {
+        return true;
+    }
+
+    /**
      * Returns the raw contents of the first found 404 file when traversing
      * up from the directory the requested file is in
      *
@@ -1493,6 +1508,10 @@ class Pico
                     // a date-only value (e.g. `2021-02-05`) is parsed as midnight UTC; it means that calendar day
                     // in the website's timezone, so treat it like a quoted date
                     $meta['date'] = gmdate('Y-m-d', $meta['date']);
+                } elseif (is_int($meta['date']) && $this->isRawDateTimeWithoutZone($rawMetaMatches[3], $headers)) {
+                    // a date with a time of day but no timezone (e.g. `2021-02-05 09:30:00`) is parsed as UTC;
+                    // it means that moment in the website's timezone, so treat it like a quoted date
+                    $meta['date'] = gmdate('Y-m-d H:i:s', $meta['date']);
                 } elseif (is_int($meta['date'])) {
                     $meta['time'] = $meta['date'];
                     $meta['date'] = '';
@@ -1544,6 +1563,40 @@ class Pico
      */
     protected function isRawDateOnly($rawMeta, array $headers)
     {
+        return $this->matchesRawDate($rawMeta, $headers, '');
+    }
+
+    /**
+     * Checks whether the raw YAML meta data sets the `date` meta header to a
+     * date with a time of day, but without a timezone (e.g.
+     * `Date: 2021-02-05 09:30:00` or `Date: 2021-02-05T09:30:00`)
+     *
+     * Symfony YAML turns such a value into a timestamp of that moment in UTC,
+     * just like an explicit `2021-02-05T09:30:00Z`; only the raw value tells
+     * them apart.
+     *
+     * @param string   $rawMeta raw YAML meta data
+     * @param string[] $headers known meta headers
+     *
+     * @return bool TRUE if the date is written with a time of day, but without a timezone
+     */
+    protected function isRawDateTimeWithoutZone($rawMeta, array $headers)
+    {
+        return $this->matchesRawDate($rawMeta, $headers, '(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?');
+    }
+
+    /**
+     * Checks whether the raw YAML meta data sets the `date` meta header to an
+     * unquoted date, followed by the given pattern and nothing else
+     *
+     * @param string   $rawMeta     raw YAML meta data
+     * @param string[] $headers     known meta headers
+     * @param string   $timePattern regex pattern following the date
+     *
+     * @return bool TRUE if the date matches
+     */
+    private function matchesRawDate($rawMeta, array $headers, $timePattern)
+    {
         $names = array('date');
         foreach ($headers as $name => $key) {
             if ($key === 'date') {
@@ -1555,7 +1608,8 @@ class Pico
             return preg_quote($name, '/');
         }, array_unique($names)));
 
-        $pattern = '/^(?:' . $namesPattern . ')[ \t]*:[ \t]+[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[ \t]*(?:#.*)?\r?$/m';
+        $pattern = '/^(?:' . $namesPattern . ')[ \t]*:[ \t]+[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}' . $timePattern
+            . '[ \t]*(?:#.*)?\r?$/m';
         return (bool) preg_match($pattern, $rawMeta);
     }
 

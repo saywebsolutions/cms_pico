@@ -23,8 +23,9 @@ declare(strict_types=1);
 namespace OCA\CMSPico\Pico;
 
 /**
- * The built-in documents of every website and the rule which pages machine-readable
- * listings (sitemap.xml, the Atom feed) publish.
+ * The built-in documents of every website, the rule which pages are published at all (drafts and
+ * scheduled pages are not) and the rule which pages machine-readable listings (sitemap.xml, the
+ * Atom feed) publish.
  */
 final class PublicPages
 {
@@ -42,15 +43,21 @@ final class PublicPages
 	 * Returns whether a page belongs into the website's public listings.
 	 *
 	 * Leaves out `_`-prefixed pages, pages with `Robots: noindex`, 404 pages, the built-in
-	 * documents and pages anonymous visitors may not see.
+	 * documents, pages that are not published (see isPublished()) and pages anonymous visitors
+	 * may not see.
 	 *
-	 * @param string $id
-	 * @param array  $page
+	 * @param string   $id
+	 * @param array    $page
+	 * @param int|null $now  current timestamp (defaults to time())
 	 *
 	 * @return bool
 	 */
-	public static function isListed(string $id, array $page): bool
+	public static function isListed(string $id, array $page, ?int $now = null): bool
 	{
+		if (!self::isPublished($page['meta'] ?? [], $now ?? time())) {
+			return false;
+		}
+
 		if (preg_match('/(?:^|\/)_/', $id) || (stripos((string) ($page['meta']['robots'] ?? ''), 'noindex') !== false)) {
 			return false;
 		}
@@ -64,6 +71,52 @@ final class PublicPages
 		}
 
 		return self::isPublic($page['meta']['access'] ?? null);
+	}
+
+	/**
+	 * Returns whether a page is a draft, i.e. has `Draft: true` (or `draft: true`) in its front matter.
+	 *
+	 * Only a YAML boolean counts; the string "true" doesn't.
+	 *
+	 * @param array $meta the page's meta
+	 *
+	 * @return bool
+	 */
+	public static function isDraft(array $meta): bool
+	{
+		return (($meta['draft'] ?? null) === true) || (($meta['Draft'] ?? null) === true);
+	}
+
+	/**
+	 * Returns whether a page is published: it is no draft and its time (Pico's timestamp of its
+	 * `Date`, in the website's timezone) isn't later than now.
+	 *
+	 * @param array $meta the page's meta
+	 * @param int   $now  current timestamp
+	 *
+	 * @return bool
+	 */
+	public static function isPublished(array $meta, int $now): bool
+	{
+		if (self::isDraft($meta)) {
+			return false;
+		}
+
+		$time = self::getScheduledTime($meta);
+		return ($time === null) || ($time <= $now);
+	}
+
+	/**
+	 * Returns the timestamp of a page's date, or null if the page has none.
+	 *
+	 * @param array $meta the page's meta
+	 *
+	 * @return int|null
+	 */
+	public static function getScheduledTime(array $meta): ?int
+	{
+		$time = $meta['time'] ?? null;
+		return (is_numeric($time) && ((int) $time > 0)) ? (int) $time : null;
 	}
 
 	/**

@@ -51,8 +51,44 @@ class DateTimeMetaTest extends TestCase
 			'UTC midnight, west of UTC' => [ 'America/Los_Angeles', '2021-02-05T00:00:00Z', $midnightUtc, '2021-02-04 16:00:00' ],
 			'UTC midnight, east of UTC' => [ 'Asia/Tokyo', '2021-02-05T00:00:00Z', $midnightUtc, '2021-02-05 09:00:00' ],
 			'offset, west of UTC' => [ 'America/Los_Angeles', '2021-02-05T09:00:00+09:00', $midnightUtc, '2021-02-04 16:00:00' ],
-			'space-separated, west of UTC' => [ 'America/Los_Angeles', '2021-02-05 00:00:00', $midnightUtc, '2021-02-04 16:00:00' ],
+			'space-separated with zone, west of UTC' => [ 'America/Los_Angeles', '2021-02-05 00:00:00 Z', $midnightUtc, '2021-02-04 16:00:00' ],
 		];
+	}
+
+	/**
+	 * A date with a time of day but without a timezone means that moment in the website's timezone,
+	 * whether it is written quoted or unquoted, with or without seconds.
+	 */
+	public static function datesWithoutZone(): array
+	{
+		return [
+			'unquoted, space-separated, west of UTC' => [ 'America/Los_Angeles', '2026-12-10 09:30:00', '2026-12-10 09:30:00' ],
+			'unquoted, space-separated, east of UTC' => [ 'Europe/Berlin', '2026-12-10 09:30:00', '2026-12-10 09:30:00' ],
+			'unquoted, T-separated' => [ 'Europe/Berlin', '2026-12-10T09:30:00', '2026-12-10 09:30:00' ],
+			'unquoted, midnight' => [ 'Asia/Tokyo', '2026-12-10 00:00:00', '2026-12-10 00:00:00' ],
+			'unquoted, with comment' => [ 'Europe/Berlin', '2026-12-10 09:30:00 # later', '2026-12-10 09:30:00' ],
+			'quoted' => [ 'Europe/Berlin', "'2026-12-10 09:30:00'", '2026-12-10 09:30:00' ],
+			'without seconds' => [ 'Europe/Berlin', '2026-12-10 09:30', '2026-12-10 09:30' ],
+		];
+	}
+
+	#[DataProvider('datesWithoutZone')]
+	public function testDateTimeWithoutZoneIsInWebsiteTimezone(string $timezone, string $raw, string $date): void
+	{
+		date_default_timezone_set($timezone);
+
+		$dir = sys_get_temp_dir() . '/';
+		$pico = new PicoCore($dir, $dir, $dir, $dir, false);
+		$pico->setConfig([ 'timezone' => $timezone, 'date_format' => '%Y-%m-%d %H:%M' ]);
+
+		$meta = @$pico->parseFileMeta(
+			"---\nTitle: Post\nDate: " . $raw . "\n---\nBody\n",
+			[ 'Title' => 'title', 'Date' => 'date', 'Time' => 'time', 'Formatted Date' => 'date_formatted' ]
+		);
+
+		$expected = (new \DateTimeImmutable('2026-12-10 ' . substr($date, 11), new \DateTimeZone($timezone)))->getTimestamp();
+		$this->assertSame($expected, $meta['time']);
+		$this->assertSame($date, $meta['date']);
 	}
 
 	#[DataProvider('dates')]

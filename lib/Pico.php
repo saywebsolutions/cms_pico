@@ -86,6 +86,21 @@ class Pico extends PicoCore
 	/** @var string|null page ID of the built-in document served by this request, if any */
 	private ?string $builtinDocument = null;
 
+	/** @var int|null current timestamp of this run; pages dated later are not published yet */
+	private ?int $currentTime = null;
+
+	/** @var array|null meta of the requested file if it exists, but is not published */
+	private ?array $unpublishedRequestMeta = null;
+
+	/** @var bool whether the requested file exists, but is not published and is answered with the 404 page */
+	private bool $unpublishedRequestHidden = false;
+
+	/** @var array|null page data of the requested, unpublished page the website's owner previews */
+	private ?array $previewPage = null;
+
+	/** @var int|null earliest time a scheduled page of the website gets published */
+	private ?int $nextPublishTime = null;
+
 	/**
 	 * @var string[] favicon file names in the website's assets folder (in order of preference) => content type;
 	 *               no SVG: uploaded SVGs are served as text/plain attachments (they can carry script)
@@ -143,6 +158,173 @@ class Pico extends PicoCore
 	}
 
 	/**
+	 * Sets the current time Pico decides with which pages are published (defaults to the time of the run).
+	 *
+	 * @param int $currentTime timestamp
+	 */
+	public function setCurrentTime(int $currentTime): void
+	{
+		$this->currentTime = $currentTime;
+	}
+
+	/**
+	 * Returns the current time Pico decides with which pages are published; taken once per run.
+	 *
+	 * @return int timestamp
+	 */
+	public function getCurrentTime(): int
+	{
+		if ($this->currentTime === null) {
+			$this->currentTime = time();
+		}
+
+		return $this->currentTime;
+	}
+
+	/**
+	 * Returns whether the viewer is the website's owner.
+	 *
+	 * @return bool
+	 */
+	public function isOwnerViewing(): bool
+	{
+		if (($this->websiteRequest === null) || ($this->website === null)) {
+			return false;
+		}
+
+		$viewer = $this->websiteRequest->getViewer();
+		return ($viewer !== null) && ($viewer === $this->website->getUserId());
+	}
+
+	/**
+	 * An unpublished page (a draft or a page dated in the future) exists only for the website's owner;
+	 * everybody else gets the 404 page, exactly like for a page that doesn't exist.
+	 *
+	 * @param string $file       path to the requested file
+	 * @param string $rawContent raw contents of the requested file
+	 *
+	 * @return bool
+	 */
+	protected function isContentAvailable($file, $rawContent)
+	{
+		try {
+			$meta = $this->parseFileMeta($rawContent, $this->getMetaHeaders());
+		} catch (ParseException $e) {
+			// invalid front matter has no Draft or Date; Pico reports the error as usual
+			return true;
+		}
+
+		if (PublicPages::isPublished($meta, $this->getCurrentTime())) {
+			return true;
+		}
+
+		$this->unpublishedRequestMeta = $meta;
+		$this->unpublishedRequestHidden = !$this->isOwnerViewing();
+		return !$this->unpublishedRequestHidden;
+	}
+
+	/**
+	 * Leaves unpublished pages (drafts and pages dated in the future) out of Pico's page list, for every
+	 * viewer, and records the earliest time a scheduled page gets published.
+	 */
+	protected function readPages()
+	{
+		parent::readPages();
+
+		$now = $this->getCurrentTime();
+		$requestedPageId = $this->getPageId($this->requestFile);
+
+		$this->previewPage = null;
+		$this->nextPublishTime = null;
+		if ($this->unpublishedRequestMeta !== null) {
+			$this->recordScheduledTime($this->unpublishedRequestMeta, $now);
+		}
+
+		foreach ($this->pages as $id => $page) {
+			$id = (string) $id;
+			if (($id === $requestedPageId) && $this->unpublishedRequestHidden) {
+				// Pico gave the requested file the 404 page's contents
+				unset($this->pages[$id]);
+				continue;
+			}
+
+			$meta = $page['meta'] ?? [];
+			if (PublicPages::isPublished($meta, $now)) {
+				continue;
+			}
+
+			$this->recordScheduledTime($meta, $now);
+			if (($id === $requestedPageId) && !$this->is404Content) {
+				$this->previewPage = $page;
+			}
+
+			unset($this->pages[$id]);
+		}
+	}
+
+	/**
+	 * Lowers the next publish time to the time of a page scheduled after now.
+	 *
+	 * @param array $meta
+	 * @param int   $now
+	 */
+	private function recordScheduledTime(array $meta, int $now): void
+	{
+		$time = PublicPages::getScheduledTime($meta);
+		if (!PublicPages::isDraft($meta) && ($time !== null) && ($time > $now)) {
+			$this->nextPublishTime = ($this->nextPublishTime !== null) ? min($this->nextPublishTime, $time) : $time;
+		}
+	}
+
+	/**
+	 * Keeps the unpublished page the website's owner previews as current page; it has no siblings.
+	 */
+	protected function discoverCurrentPage()
+	{
+		parent::discoverCurrentPage();
+
+		if (($this->currentPage === null) && ($this->previewPage !== null)) {
+			$this->currentPage = $this->previewPage;
+			$this->currentPage['previous_page'] = null;
+			$this->currentPage['next_page'] = null;
+		}
+	}
+
+	/**
+	 * Returns the earliest time a page of the website dated in the future gets published, or null.
+	 *
+	 * @return int|null timestamp
+	 */
+	public function getNextPublishTime(): ?int
+	{
+		return $this->nextPublishTime;
+	}
+
+	/**
+	 * Returns the status of the served page if it isn't published (only its owner gets to see it), or null.
+	 *
+	 * @return array{state: string, time: int|null, date_formatted: string}|null
+	 */
+	public function getPageStatus(): ?array
+	{
+		if (($this->builtinDocument !== null) || $this->is404Content || ($this->meta === null)) {
+			return null;
+		}
+
+		if (PublicPages::isPublished($this->meta, $this->getCurrentTime())) {
+			return null;
+		}
+
+		// the date in the website's timezone, which Pico set as default timezone
+		$time = PublicPages::getScheduledTime($this->meta);
+		return [
+			'state' => PublicPages::isDraft($this->meta) ? 'draft' : 'scheduled',
+			'time' => $time,
+			'date_formatted' => ($time !== null) ? date('Y-m-d H:i T', $time) : '',
+		];
+	}
+
+	/**
 	 * Set's Pico's request URL.
 	 *
 	 * @param string $requestUrl request URL
@@ -163,7 +345,8 @@ class Pico extends PicoCore
 	}
 
 	/**
-	 * Adds the canonical URL of the current page and of the website's feed to the template variables, and the
+	 * Adds the canonical URL of the current page and of the website's feed to the template variables, the
+	 * status of an unpublished page its owner previews (page_status, see getPageStatus(); else null), and the
 	 * URL and content type of the website's icon (favicon_url, favicon_type; null without an icon), i.e. the first
 	 * of favicon.png and favicon.ico in the website's assets folder.
 	 *
@@ -172,6 +355,7 @@ class Pico extends PicoCore
 	protected function getTwigVariables(): array
 	{
 		$twigVariables = parent::getTwigVariables();
+		$twigVariables['page_status'] = $this->getPageStatus();
 
 		$twigVariables['favicon_url'] = null;
 		$twigVariables['favicon_type'] = null;
@@ -192,7 +376,7 @@ class Pico extends PicoCore
 			if ($this->builtinDocument !== null) {
 				$twigVariables['sitemap_url'] = $this->website->getCanonicalUrl('sitemap.xml');
 				$twigVariables['sitemap_entries'] = ($this->builtinDocument === 'sitemap.xml')
-					? (new SitemapBuilder($this->website))->getEntries($this->getPages() ?? [])
+					? (new SitemapBuilder($this->website))->getEntries($this->getPages() ?? [], $this->getCurrentTime())
 					: [];
 
 				if ($this->builtinDocument === 'feed') {
@@ -201,7 +385,8 @@ class Pico extends PicoCore
 					$twigVariables['feed'] = (new FeedBuilder($this->website))->getFeed(
 						$this->getPages() ?? [],
 						(string) $this->getConfig('site_title'),
-						($author !== '') ? $author : null
+						($author !== '') ? $author : null,
+						$this->getCurrentTime()
 					);
 				}
 			}
