@@ -57,6 +57,10 @@ Pico CMS for Nextcloud can be found in [Nextcloud's App Store](https://apps.next
 
 5. Access **Settings → Personal → Pico CMS** to create your first website.
 
+## Languages
+
+The default theme can offer pages in French and Spanish next to English. Put a translated page in `content/fr/` or `content/es/` under the same path as the English page: `content/about.md` becomes `content/fr/about.md` and `content/es/about.md`, and `content/index.md` becomes `content/fr/index.md`. Pages that have a translation get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher in the header; all other pages stay English.
+
 ## Known limitations
 
 ### HTML in Markdown files
@@ -97,7 +101,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 ### Phase 2 — Theme & content polish
 
 - [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
-- [ ] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
+- [x] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
 - [ ] **Favicon** — the default theme links one; today `/favicon.ico` is a 404
 - [ ] **Post navigation** — previous/next links and related posts by shared tag
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
@@ -123,6 +127,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — French and Spanish pages in the default theme
 - **2026-12-03** — Colour scheme toggle in the header
 - **2026-12-03** — Dark mode in the default theme
 - **2026-12-02** — saywebsolutions.com: search engines may index the site again (the proxy in front of it no longer sends Nextcloud's `X-Robots-Tag: none`; server configuration, not app code)

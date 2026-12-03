@@ -21,7 +21,7 @@
 
     {% if config.comments_url and meta.comments is not same as(false) %}
     <section id="comments">
-        <h2>Comments</h2>
+        <h2>{{ lang_texts.comments }}</h2>
         <div id="remark42"></div>
         <script nonce="{{ config.csp_nonce }}">
             var remark_config = {

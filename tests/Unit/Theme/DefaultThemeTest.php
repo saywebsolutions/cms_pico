@@ -26,22 +26,41 @@ use PHPUnit\Framework\TestCase;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 use Twig\TwigFilter;
+use Twig\TwigFunction;
 
 class DefaultThemeTest extends TestCase
 {
 	private const THEME_DIR = __DIR__ . '/../../../appdata/themes/default/';
 
-	private function renderBase(array $variables): string
+	/** Verbatim copies of the templates as they were before the language support. */
+	private const TEMPLATES = ['base', 'index', 'search', 'blog-tag', 'partials/nav', 'partials/post-item'];
+
+	/**
+	 * Renders a real template of the default theme.
+	 */
+	private function render(string $template, array $variables): string
 	{
-		$twig = new Environment(new ArrayLoader([
-			'base.twig' => file_get_contents(self::THEME_DIR . 'base.twig'),
-			'partials/nav.twig' => '',
-		]), ['autoescape' => 'html', 'strict_variables' => false]);
+		$templates = [];
+		foreach (self::TEMPLATES as $name) {
+			$templates[$name . '.twig'] = (string) file_get_contents(self::THEME_DIR . $name . '.twig');
+		}
+		$twig = new Environment(new ArrayLoader($templates), ['autoescape' => 'html', 'strict_variables' => false]);
 		$twig->addFilter(new TwigFilter('link', function (string $page) {
 			return '/' . $page;
 		}));
+		$twig->addFilter(new TwigFilter('sort_by', function ($items) {
+			return $items;
+		}));
+		$twig->addFunction(new TwigFunction('pages', function (string $start = '') {
+			return [];
+		}));
 
-		return $twig->render('base.twig', $variables);
+		return $twig->render($template . '.twig', $variables);
+	}
+
+	private function renderBase(array $variables): string
+	{
+		return $this->render('base', $variables);
 	}
 
 	public function testBaseTemplateHasExactlyOneCanonicalLinkInHead(): void
@@ -484,7 +503,7 @@ class DefaultThemeTest extends TestCase
 		$this->assertSame(1, substr_count($html, '<button'));
 		$this->assertSame(1, preg_match('#<button ([^>]*)>(.*?)</button>#s', $header, $match));
 		$this->assertStringContainsString('type="button"', $match[1]);
-		$this->assertStringContainsString('aria-label="Switch colour scheme"', $match[1]);
+		$this->assertStringContainsString('aria-label="Switch&#x20;colour&#x20;scheme"', $match[1]);
 		$this->assertMatchesRegularExpression('/(?<![\w-])hidden(?![\w-])/', $match[1]);
 		// One drawn icon in the text colour, the same in both schemes; no text, no image file.
 		$this->assertSame(1, preg_match('#^<svg [^>]*aria-hidden="true"[^>]*>.*</svg>$#s', $match[2]));
@@ -537,5 +556,372 @@ class DefaultThemeTest extends TestCase
 		$this->assertSame([], $this->literalColours($style));
 		$this->assertMatchesRegularExpression('/mark\s*\{[^}]*var\(--color-mark-bg\)/', $style);
 		$this->assertMatchesRegularExpression('/#search-input\s*\{[^}]*var\(--color-input-bg\)/', $style);
+	}
+
+	private const TRANSLATED_PAGES = [
+		'index' => ['url' => '/'],
+		'fr/index' => ['url' => '/fr'],
+		'about' => ['url' => '/about'],
+		'fr/about' => ['url' => '/fr/about'],
+		'es/about' => ['url' => '/es/about'],
+		'contact' => ['url' => '/contact'],
+		'es/contact' => ['url' => '/es/contact'],
+		'blog/post' => ['url' => '/blog/post'],
+	];
+
+	private function renderPage(?string $id, array $variables = [], string $template = 'base'): string
+	{
+		$variables += ['pages' => self::TRANSLATED_PAGES];
+		if ($id !== null) {
+			$variables += ['current_page' => ['id' => $id]];
+		}
+		return $this->render($template, $variables);
+	}
+
+	private function header(string $html): string
+	{
+		$start = (int) strpos($html, '<header>');
+		return substr($html, $start, (int) strpos($html, '</header>') - $start);
+	}
+
+	/** @return array<string, string> hreflang => href, as printed */
+	private function alternates(string $html): array
+	{
+		preg_match_all('#<link rel="alternate" hreflang="([^"]*)" href="([^"]*)">#', $html, $matches, PREG_SET_ORDER);
+		$links = [];
+		foreach ($matches as $match) {
+			$this->assertArrayNotHasKey($match[1], $links, 'hreflang printed twice: ' . $match[1]);
+			$links[$match[1]] = html_entity_decode($match[2], ENT_QUOTES | ENT_HTML5);
+		}
+		return $links;
+	}
+
+	public function testEnglishTextsAreTodaysStrings(): void
+	{
+		$html = $this->renderPage('about', ['config' => ['comments_url' => 'https://c.example']], 'index');
+		$this->assertStringContainsString('<li><a href="/">Home</a></li>', $html);
+		$this->assertStringContainsString('<li><a href="/blog">Blog</a></li>', $html);
+		$this->assertStringContainsString('<li><a href="/blog/tags">Tags</a></li>', $html);
+		$this->assertStringContainsString('<li><a href="/blog/search">Search</a></li>', $html);
+		$this->assertStringContainsString('aria-label="Switch&#x20;colour&#x20;scheme"', $html);
+		$this->assertStringContainsString('<h2>Comments</h2>', $html);
+		$this->assertStringContainsString('<h1>Search</h1>', $this->renderPage('blog/search', [], 'search'));
+		$this->assertStringContainsString('>All tags</a>', $this->renderPage('blog/tags/x', [], 'blog-tag'));
+	}
+
+	public static function translatedTextsProvider(): array
+	{
+		return [
+			'fr' => ['fr/about', 'Accueil', 'Étiquettes', 'Recherche', 'Toutes les étiquettes', 'Commentaires', 'Changer de jeu de couleurs'],
+			'es' => ['es/about', 'Inicio', 'Etiquetas', 'Buscar', 'Todas las etiquetas', 'Comentarios', 'Cambiar el esquema de colores'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('translatedTextsProvider')]
+	public function testFixedTextsFollowThePageLanguage(
+		string $id,
+		string $home,
+		string $tags,
+		string $search,
+		string $allTags,
+		string $comments,
+		string $toggle
+	): void {
+		$html = $this->renderPage($id, ['config' => ['comments_url' => 'https://c.example']], 'index');
+		$nav = substr($html, (int) strpos($html, '<nav>'), (int) strpos($html, '</nav>') - (int) strpos($html, '<nav>'));
+		$this->assertStringContainsString('>' . $home . '</a>', $nav);
+		$this->assertStringContainsString('<a href="/blog">Blog</a>', $nav);
+		$this->assertStringContainsString('<a href="/blog/tags">' . $tags . '</a>', $nav);
+		$this->assertStringContainsString('<a href="/blog/search">' . $search . '</a>', $nav);
+		$this->assertStringNotContainsString('Home', $nav);
+		$this->assertStringContainsString('<h2>' . $comments . '</h2>', $html);
+		$this->assertSame(1, preg_match('#<button [^>]*aria-label="([^"]*)"#', $html, $label));
+		$this->assertSame($toggle, html_entity_decode($label[1], ENT_QUOTES | ENT_HTML5));
+
+		$this->assertStringContainsString('<h1>' . $search . '</h1>', $this->renderPage($id, [], 'search'));
+		$this->assertStringContainsString('>' . $allTags . '</a>', $this->renderPage($id, [], 'blog-tag'));
+	}
+
+	public static function pageLanguageProvider(): array
+	{
+		return [
+			'fr home file' => ['fr/index', 'fr'],
+			'fr folder id' => ['fr', 'fr'],
+			'fr page' => ['fr/about', 'fr'],
+			'fr deep page' => ['fr/a/b', 'fr'],
+			'es home file' => ['es/index', 'es'],
+			'es folder id' => ['es', 'es'],
+			'es page' => ['es/about', 'es'],
+			'english page' => ['about', 'en'],
+			'english index' => ['index', 'en'],
+			'blog post' => ['blog/post', 'en'],
+			'fr prefix without slash' => ['french/page', 'en'],
+			'fr inside path' => ['blog/fr/page', 'en'],
+			'es prefix without slash' => ['esx', 'en'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('pageLanguageProvider')]
+	public function testHtmlLangFollowsThePage(string $id, string $lang): void
+	{
+		$this->assertStringStartsWith("<!DOCTYPE html>\n<html lang=\"" . $lang . "\">\n", $this->renderPage($id));
+	}
+
+	public function testPageWithoutCurrentPageIsEnglishWithoutTranslations(): void
+	{
+		$html = $this->renderPage(null, ['canonical_url' => 'https://example.com/missing']);
+		$this->assertStringStartsWith("<!DOCTYPE html>\n<html lang=\"en\">\n", $html);
+		$this->assertStringContainsString('<meta property="og:locale" content="en_US">', $html);
+		$this->assertStringContainsString('<li><a href="/">Home</a></li>', $html);
+		$this->assertStringNotContainsString('hreflang', $html);
+		$this->assertStringNotContainsString('lang-switch', $html);
+	}
+
+	public function testHomeLinkGoesToTheLanguageHome(): void
+	{
+		foreach (['fr/about' => '/fr', 'es/contact' => '/es', 'about' => '/', 'fr' => '/fr'] as $id => $home) {
+			$html = $this->renderPage($id);
+			$this->assertSame(1, preg_match('#<nav>\s*<ul>\s*<li><a href="([^"]*)">#', $html, $match), $id);
+			$this->assertSame($home, $match[1], $id);
+			$this->assertStringContainsString('<a href="/blog">', $html, $id);
+			$this->assertStringContainsString('<a href="/blog/tags">', $html, $id);
+			$this->assertStringContainsString('<a href="/blog/search">', $html, $id);
+		}
+		$source = (string) file_get_contents(self::THEME_DIR . 'partials/nav.twig');
+		$this->assertStringContainsString("{{ (lang == 'en' ? '' : lang)|link }}", $source);
+	}
+
+	public static function translationProvider(): array
+	{
+		return [
+			'english with fr and es' => ['about', ['en', 'fr', 'es']],
+			'french with en and es' => ['fr/about', ['en', 'fr', 'es']],
+			'spanish without fr' => ['es/contact', ['en', 'es']],
+			'english without fr' => ['contact', ['en', 'es']],
+			'index and fr/index' => ['index', ['en', 'fr']],
+			'fr/index and index' => ['fr/index', ['en', 'fr']],
+			'fr folder id and index' => ['fr', ['en', 'fr']],
+			'blog post' => ['blog/post', []],
+			'unknown page' => ['nowhere', []],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('translationProvider')]
+	public function testTranslationsCountOnlyWhenThePageExists(string $id, array $languages): void
+	{
+		$html = $this->renderPage($id, ['canonical_url' => 'https://example.com/']);
+		preg_match_all('#<(?:a|span) [^>]*lang="(\w+)"#', $this->header($html), $matches);
+		$this->assertSame($languages, $matches[1]);
+	}
+
+	public function testHreflangLinksForEachLanguageAndXDefault(): void
+	{
+		$html = $this->renderPage('fr/about', ['canonical_url' => 'https://example.com/fr/about']);
+		$head = substr($html, 0, (int) strpos($html, '</head>'));
+
+		$this->assertSame([
+			'en' => 'https://example.com/about',
+			'fr' => 'https://example.com/fr/about',
+			'es' => 'https://example.com/es/about',
+			'x-default' => 'https://example.com/about',
+		], $this->alternates($head));
+		$this->assertSame(4, substr_count($html, 'rel="alternate"'));
+		$this->assertGreaterThan(strpos($head, 'rel="canonical"'), strpos($head, 'rel="alternate"'));
+	}
+
+	public function testNoXDefaultWithoutEnglishPage(): void
+	{
+		$pages = ['fr/x' => ['url' => '/fr/x'], 'es/x' => ['url' => '/es/x']];
+		$html = $this->renderPage('es/x', ['pages' => $pages, 'canonical_url' => 'https://example.com/es/x']);
+		$this->assertSame([
+			'fr' => 'https://example.com/fr/x',
+			'es' => 'https://example.com/es/x',
+		], $this->alternates($html));
+	}
+
+	public function testHreflangHrefsUseTheCanonicalHostAndPathStyle(): void
+	{
+		$base = 'https://cloud.example/index.php/apps/cms_pico/pico/web/';
+		$html = $this->renderPage('index', ['canonical_url' => $base]);
+		$this->assertSame(['en' => $base, 'fr' => $base . 'fr', 'x-default' => $base], $this->alternates($html));
+
+		$html = $this->renderPage('fr/index', ['canonical_url' => $base . 'fr']);
+		$this->assertSame(['en' => $base, 'fr' => $base . 'fr', 'x-default' => $base], $this->alternates($html));
+
+		$html = $this->renderPage('fr', ['canonical_url' => 'https://example.com/fr']);
+		$this->assertSame([
+			'en' => 'https://example.com/',
+			'fr' => 'https://example.com/fr',
+			'x-default' => 'https://example.com/',
+		], $this->alternates($html));
+
+		$html = $this->renderPage('es/contact', ['canonical_url' => 'https://example.com/es/contact']);
+		$this->assertSame([
+			'en' => 'https://example.com/contact',
+			'es' => 'https://example.com/es/contact',
+			'x-default' => 'https://example.com/contact',
+		], $this->alternates($html));
+	}
+
+	public function testHreflangPathsAreEncodedLikeTheCanonicalUrl(): void
+	{
+		$pages = [
+			'a b/café/index' => ['url' => '/x'],
+			'fr/a b/café/index' => ['url' => '/fr/x'],
+		];
+		$html = $this->renderPage('fr/a b/café/index', [
+			'pages' => $pages,
+			'canonical_url' => 'https://example.com/fr/' . rawurlencode('a b') . '/' . rawurlencode('café'),
+		]);
+		$this->assertSame([
+			'en' => 'https://example.com/a%20b/caf%C3%A9',
+			'fr' => 'https://example.com/fr/a%20b/caf%C3%A9',
+			'x-default' => 'https://example.com/a%20b/caf%C3%A9',
+		], $this->alternates($html));
+	}
+
+	public function testNoHreflangWithoutCanonicalUrl(): void
+	{
+		foreach ([[], ['canonical_url' => '']] as $variables) {
+			$html = $this->renderPage('fr/about', $variables);
+			$this->assertStringNotContainsString('hreflang="x-default"', $html);
+			$this->assertStringNotContainsString('rel="alternate"', $html);
+			$this->assertStringContainsString('class="lang-switch"', $html);
+		}
+	}
+
+	public function testSwitcherBetweenNavAndToggle(): void
+	{
+		$html = $this->renderPage('fr/about', ['canonical_url' => 'https://example.com/fr/about']);
+		$header = $this->header($html);
+
+		$this->assertSame(1, substr_count($html, 'class="lang-switch"'));
+		$this->assertSame(1, preg_match('#</nav>\s*<p class="lang-switch">(.*?)</p>\s*<button #s', $header, $match));
+		preg_match_all('#<(a|span) ([^>]*)>([^<]*)</\1>#', $match[1], $items, PREG_SET_ORDER);
+		$this->assertCount(3, $items);
+		$this->assertSame(['EN', 'FR', 'ES'], array_column($items, 3));
+
+		$this->assertSame('a', $items[0][1]);
+		$this->assertSame('href="&#x2F;about" lang="en" hreflang="en"', $items[0][2]);
+		$this->assertSame('span', $items[1][1]);
+		$this->assertSame('lang="fr" aria-current="true"', $items[1][2]);
+		$this->assertSame('a', $items[2][1]);
+		$this->assertSame('href="&#x2F;es&#x2F;about" lang="es" hreflang="es"', $items[2][2]);
+		$this->assertSame(1, substr_count($html, 'aria-current'));
+		$this->assertSame('', trim((string) preg_replace('#<(a|span) [^>]*>[^<]*</\1>#', '', $match[1])));
+	}
+
+	public function testSwitcherStyle(): void
+	{
+		$css = $this->readStylesheet();
+		[, , $rootBody] = $this->rootBlock($css);
+		$defined = array_keys($this->customProperties($rootBody));
+
+		$switch = $this->findBlock($css, '/\.lang-switch\s*\{/');
+		$this->assertNotNull($switch);
+		$this->assertMatchesRegularExpression('/display\s*:\s*inline-flex/', $switch[2]);
+		$this->assertMatchesRegularExpression('/margin-left\s*:\s*auto/', $switch[2]);
+
+		$link = $this->findBlock($css, '/\.lang-switch a\s*\{/');
+		$this->assertNotNull($link);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-muted\)/', $link[2]);
+		$this->assertMatchesRegularExpression('/text-decoration\s*:\s*none/', $link[2]);
+		$hover = $this->findBlock($css, '/\.lang-switch a:hover\s*\{/');
+		$this->assertNotNull($hover);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-link\)/', $hover[2]);
+
+		// The toggle stays the last item, at the far right, next to the switcher.
+		$next = $this->findBlock($css, '/\.lang-switch \+ #theme-toggle\s*\{/');
+		$this->assertNotNull($next);
+		$this->assertDoesNotMatchRegularExpression('/margin-left\s*:\s*auto/', $next[2]);
+		$this->assertGreaterThan($this->findBlock($css, '/#theme-toggle\s*\{/')[0], $next[0]);
+
+		preg_match_all('/\.lang-switch[^{]*\{([^}]*)\}/', $css, $blocks);
+		$this->assertNotEmpty($blocks[1]);
+		foreach ($blocks[1] as $body) {
+			$this->assertSame([], $this->literalColours($body));
+			$this->assertStringNotContainsString('--color-', (string) preg_replace('/var\(--color-[\w-]+\)/', '', $body));
+			preg_match_all('/var\((--[\w-]+)\)/', $body, $used);
+			foreach ($used[1] as $name) {
+				$this->assertContains($name, $defined);
+			}
+		}
+	}
+
+	public static function untranslatedPageProvider(): array
+	{
+		$post = [
+			'current_page' => ['id' => 'blog/post'],
+			'pages' => self::TRANSLATED_PAGES,
+			'canonical_url' => 'https://example.com/blog/post',
+			'site_title' => 'Site',
+			'theme_url' => '/theme',
+			'meta' => ['title' => 'Post', 'description' => 'About it', 'date' => '2026-01-01', 'tags' => ['a']],
+			'config' => ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example', 'nextcloud_site' => 'web'],
+			'content' => '<p>Body</p>',
+		];
+		return [
+			'blog post' => ['index', $post, 'article'],
+			'search page' => ['search', ['current_page' => ['id' => 'blog/search']] + $post, 'article'],
+			'tag page' => ['blog-tag', ['current_page' => ['id' => 'blog/tags/a'], 'meta' => ['title' => 'a', 'tag' => 'a']] + $post, 'website'],
+			'english page without translation' => ['index', ['current_page' => ['id' => 'nowhere'], 'meta' => []] + $post, 'website'],
+			'missing page' => ['index', ['current_page' => null, 'canonical_url' => '', 'meta' => []] + $post, 'website'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('untranslatedPageProvider')]
+	public function testPageWithoutTranslationHasNoLanguageLinks(string $template, array $variables, string $type): void
+	{
+		$html = $this->render($template, $variables);
+
+		$this->assertStringContainsString('<html lang="en">', $html);
+		$this->assertStringContainsString('<meta property="og:type" content="' . $type . '">', $html);
+		$this->assertStringNotContainsString('hreflang', $html);
+		$this->assertStringNotContainsString('lang-switch', $html);
+	}
+
+	public static function ogLocaleProvider(): array
+	{
+		return [
+			'en' => ['about', 'en_US'],
+			'fr' => ['fr/about', 'fr_FR'],
+			'es' => ['es/about', 'es_ES'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('ogLocaleProvider')]
+	public function testOgLocaleFollowsThePageLanguage(string $id, string $locale): void
+	{
+		$html = $this->renderPage($id);
+		$head = substr($html, 0, (int) strpos($html, '</head>'));
+
+		$this->assertSame(1, substr_count($html, 'og:locale'));
+		$this->assertStringContainsString(
+			'<meta property="og:type" content="website">' . "\n" . '    <meta property="og:locale" content="' . $locale . '">',
+			$head
+		);
+		$this->assertLessThan(strpos($head, 'twitter:card'), strpos($head, 'og:locale'));
+	}
+
+	public function testLanguageAttributesAreEscaped(): void
+	{
+		$pages = self::TRANSLATED_PAGES;
+		$pages['es/about'] = ['url' => '/es/"><script>'];
+		$html = $this->renderPage('fr/about', ['pages' => $pages, 'canonical_url' => 'https://example.com/fr/about']);
+
+		$this->assertStringNotContainsString('<script>', $html);
+		$this->assertStringContainsString('href="&#x2F;es&#x2F;&quot;&gt;&lt;script&gt;" lang="es" hreflang="es"', $html);
+		$this->assertStringContainsString('<link rel="alternate" hreflang="x-default" href="https&#x3A;&#x2F;&#x2F;example.com&#x2F;about">', $html);
+
+		$source = (string) file_get_contents(self::THEME_DIR . 'base.twig');
+		preg_match_all('/(?:lang|hreflang|href|aria-label|content)="(\{\{[^"]*\}\})"/', $source, $printed);
+		foreach ($printed[1] as $value) {
+			if (preg_match('/lang|code|path|pages\[/', $value)) {
+				$this->assertStringEndsWith("|e('html_attr') }}", $value);
+			}
+		}
+		$this->assertGreaterThanOrEqual(8, count(array_filter($printed[1], fn ($v) => (bool) preg_match('/lang|code|path|pages\[/', $v))));
+		$this->assertStringContainsString('<html lang="{{ lang|e(\'html_attr\') }}">', $source);
+		$this->assertStringContainsString('aria-label="{{ lang_texts.toggle|e(\'html_attr\') }}"', $source);
 	}
 }

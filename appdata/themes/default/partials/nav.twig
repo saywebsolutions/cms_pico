@@ -1,8 +1,8 @@
 <nav>
     <ul>
-        <li><a href="{{ ""|link }}">Home</a></li>
-        <li><a href="{{ "blog"|link }}">Blog</a></li>
-        <li><a href="{{ "blog/tags"|link }}">Tags</a></li>
-        <li><a href="{{ "blog/search"|link }}">Search</a></li>
+        <li><a href="{{ (lang == 'en' ? '' : lang)|link }}">{{ lang_texts.home }}</a></li>
+        <li><a href="{{ "blog"|link }}">{{ lang_texts.blog }}</a></li>
+        <li><a href="{{ "blog/tags"|link }}">{{ lang_texts.tags }}</a></li>
+        <li><a href="{{ "blog/search"|link }}">{{ lang_texts.search }}</a></li>
     </ul>
 </nav>

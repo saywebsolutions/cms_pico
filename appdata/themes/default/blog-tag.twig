@@ -2,7 +2,7 @@
 
 {% block content %}
     <h1>{{ meta.title }}</h1>
-    <p class="tag-page-nav"><a href="{{ "blog/tags"|link }}">All tags</a></p>
+    <p class="tag-page-nav"><a href="{{ "blog/tags"|link }}">{{ lang_texts.all_tags }}</a></p>
 
     <section class="blog-posts">
     {% set tag = meta.tag|lower %}

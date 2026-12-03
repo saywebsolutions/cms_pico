@@ -1,5 +1,22 @@
+{#- The page's language (from its id: fr/…, es/…, otherwise English), the theme's texts in it, and the
+    languages the page exists in (code => page id). Templates and partials use lang, lang_texts and lang_alternates. -#}
+{%- set id = current_page ? current_page.id : '' -%}
+{%- set lang = id|split('/')[0] in ['fr', 'es'] ? id|split('/')[0] : 'en' -%}
+{%- set lang_texts = {
+    en: {home: 'Home', blog: 'Blog', tags: 'Tags', search: 'Search', all_tags: 'All tags', comments: 'Comments', search_heading: 'Search', toggle: 'Switch colour scheme'},
+    fr: {home: 'Accueil', blog: 'Blog', tags: 'Étiquettes', search: 'Recherche', all_tags: 'Toutes les étiquettes', comments: 'Commentaires', search_heading: 'Recherche', toggle: 'Changer de jeu de couleurs'},
+    es: {home: 'Inicio', blog: 'Blog', tags: 'Etiquetas', search: 'Buscar', all_tags: 'Todas las etiquetas', comments: 'Comentarios', search_heading: 'Buscar', toggle: 'Cambiar el esquema de colores'}
+}[lang] -%}
+{%- set base_id = lang == 'en' ? id : (id == lang ? 'index' : id|slice(3)) -%}
+{%- set lang_alternates = {} -%}
+{%- for code in ['en', 'fr', 'es'] -%}
+    {%- set candidate = code == lang ? id : (code == 'en' ? base_id : code ~ '/' ~ base_id) -%}
+    {%- if id and (code == lang or pages[candidate] is defined) -%}
+        {%- set lang_alternates = lang_alternates|merge({(code): candidate}) -%}
+    {%- endif -%}
+{%- endfor -%}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang|e('html_attr') }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,6 +30,22 @@
     {% if canonical_url %}
     <link rel="canonical" href="{{ canonical_url|e('html_attr') }}">
     {% endif %}
+    {%- if canonical_url and lang_alternates|length > 1 %}
+        {%- set lang_paths = {} %}
+        {%- for code, id in lang_alternates %}
+            {%- set path = id == 'index' ? '' : (id ends with '/index' ? id|slice(0, -6) : id) %}
+            {%- set lang_paths = lang_paths|merge({(code): path|split('/')|map(s => s|url_encode)|join('/')}) %}
+        {%- endfor %}
+        {%- if canonical_url ends with '/' ~ lang_paths[lang] %}
+            {%- set lang_prefix = canonical_url|slice(0, canonical_url|length - lang_paths[lang]|length) %}
+            {%- for code, path in lang_paths %}
+    <link rel="alternate" hreflang="{{ code|e('html_attr') }}" href="{{ (lang_prefix ~ path)|e('html_attr') }}">
+{% endfor %}
+            {%- if lang_paths.en is defined %}
+    <link rel="alternate" hreflang="x-default" href="{{ (lang_prefix ~ lang_paths.en)|e('html_attr') }}">
+{% endif %}
+        {%- endif %}
+    {%- endif %}
     <meta property="og:title" content="{{ (meta.title ?: site_title)|e('html_attr') }}">
     <meta property="og:site_name" content="{{ site_title|e('html_attr') }}">
     {% if canonical_url %}
@@ -22,6 +55,7 @@
     <meta property="og:description" content="{{ meta.description|striptags|e('html_attr') }}">
     {% endif %}
     <meta property="og:type" content="{{ (meta.date ? 'article' : 'website')|e('html_attr') }}">
+    <meta property="og:locale" content="{{ {en: 'en_US', fr: 'fr_FR', es: 'es_ES'}[lang]|e('html_attr') }}">
     <meta name="twitter:card" content="summary">
     <script nonce="{{ config.csp_nonce }}">
         try {
@@ -38,7 +72,18 @@
     <header>
         <h1><a href="{{ ""|link }}">{{ site_title }}</a></h1>
         {% include "partials/nav.twig" %}
-        <button type="button" id="theme-toggle" aria-label="Switch colour scheme" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+        {%- if lang_alternates|length > 1 %}
+        <p class="lang-switch">
+            {%- for code, id in lang_alternates -%}
+            {%- if code == lang -%}
+            <span lang="{{ code|e('html_attr') }}" aria-current="true">{{ code|upper }}</span>
+            {%- else -%}
+            <a href="{{ pages[id].url|e('html_attr') }}" lang="{{ code|e('html_attr') }}" hreflang="{{ code|e('html_attr') }}">{{ code|upper }}</a>
+            {%- endif -%}
+            {%- endfor -%}
+        </p>
+{% endif %}
+        <button type="button" id="theme-toggle" aria-label="{{ lang_texts.toggle|e('html_attr') }}" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
     </header>
 
     <main>
