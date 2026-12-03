@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-03** — Dates are shown without the time (`2021-02-05`, was `2021-02-05 00:00 PST`): `date_format` in `appdata/config/config.yml` is now `%Y-%m-%d`
 - **2026-12-03** — Logo: a website's `assets/logo.png` is shown in the default theme's header, linked to the home page with the site title as `alt` text and the file's own `width` and `height`; the header may then be wider than the text column. Without the file the header is unchanged
 - **2026-12-03** — Post navigation: at the end of a post the default theme links the next newer and next older post by title and up to three related posts that share the most tags (newer first among equals), only published posts a visitor may see, in the post's own language
 - **2026-12-03** — Drafts and scheduled posts: a page with `Draft: true` or a future `Date` is hidden from visitors everywhere (blog index, tags, search, sitemap, feed; its address answers `404`) until it is published, while the logged-in owner can preview it with a note
