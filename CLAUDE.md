@@ -22,10 +22,10 @@ NEVER add Claude/AI attribution to commits, PRs, PR descriptions, or code.
 
 ## Deployment
 ```bash
-rsync -avz --exclude='.git' --exclude='appdata_public' /home/user/repos/cms_pico/ do3:/tmp/cms_pico/
-ssh do3 "sudo rsync -a /tmp/cms_pico/ /var/www/nextcloud/apps/cms_pico/ && sudo chown -R www-data:www-data /var/www/nextcloud/apps/cms_pico/"
-ssh do3 "sudo -u www-data php /var/www/nextcloud/occ maintenance:repair"
+scripts/deploy.sh do3 https://saywebsolutions.com
 ```
+
+Backs up, copies, repairs, flushes the page cache and compares sitemap and feed counts before and after.
 
 Theme source: `appdata/themes/` → published to `appdata_public/themes/` by repair step.
 

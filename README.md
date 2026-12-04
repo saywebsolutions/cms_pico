@@ -114,7 +114,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 ### Phase 3 — Maintenance & workflow
 
-- [ ] **Automated deploy** — replace the manual rsync flow with a script or GitHub Action
+- [x] **Automated deploy** — `scripts/deploy.sh <ssh-host> [site-url]` backs the installed app up on the server, copies the tracked files and `vendor/` over it, runs the repair step and flushes the page cache. With a site URL it compares the sitemap's and the feed's entry counts before and after and fails when they differ. It never deletes files on the server
 - [ ] **Dependency refresh** — keep HTMLPurifier, Parsedown/ParsedownExtra, and Twig current; evaluate maintained Parsedown alternatives
 - [ ] **CI** — GitHub Actions: lint, static analysis, PHPUnit across supported PHP/Nextcloud versions
 - [ ] **Test coverage** — integration tests for the theme, blog index, search, and CSP/purifier hardening
@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-04** — Deploy script: `scripts/deploy.sh <ssh-host> [site-url]` replaces the manual rsync steps (backup, copy, repair, cache flush, and a before/after count of sitemap and feed entries)
 - **2026-12-04** — A repair (`occ maintenance:repair`) while pages are requested no longer leaves websites answering `500`: themes and plugins are published into a new folder that `themes_etag`/`plugins_etag` name only once it is complete, the previously published folder is kept for requests still using it and removed when the next publish starts (so at most the current and the previous folder exist), and page requests never create a published folder or write those settings
 - **2026-12-04** — Dates and the footer are easier to read in the light scheme: their grey is now `#707070` (contrast 4.95:1 on white; was 3.54:1 and 2.85:1, under the 4.5:1 that WCAG AA asks for)
 - **2026-12-04** — Comment counts in lists of posts: the blog index and tag pages show how many comments a post has, linked to them, asked from Remark42 by the visitor's browser in one request; without `comments_url` the lists are unchanged
