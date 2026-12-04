@@ -1,10 +1,10 @@
 #!/bin/sh
-# Deploy this working tree to a Nextcloud server over ssh.
+# Deploy the last commit to a Nextcloud server over ssh.
 #
 #   scripts/deploy.sh <ssh-host> [site-url]
 #
-# Backs the installed app up to the ssh user's home, copies the tracked files
-# (as they are in the working tree) and vendor/ over it,
+# Backs the installed app up to the ssh user's home, copies the committed files
+# and vendor/ over it,
 # runs the repair step (which publishes the themes) and flushes the page cache.
 # With a site URL it counts the sitemap's URLs and the feed's entries before
 # and after, and fails when a count changed: an app deploy must not lose pages.
@@ -34,9 +34,13 @@ stamp=$(date -u +%Y%m%d-%H%M%S)
 ssh "$host" "sudo tar -czf cms_pico-backup-$stamp.tar.gz -C $nextcloud/apps cms_pico"
 echo "backup: $host:cms_pico-backup-$stamp.tar.gz"
 
-# What git tracks, plus the installed dependencies; never the published themes.
-{ git ls-files; find vendor -type f; } | grep -v '^appdata_public/' |
-    rsync -a --files-from=- --rsync-path='sudo rsync' ./ "$host:$nextcloud/apps/cms_pico/"
+# The last commit, never the working tree (so nothing uncommitted goes live), plus the installed
+# dependencies; never the published themes.
+tree=$(mktemp -d)
+trap 'rm -rf "$tree"' EXIT
+git archive HEAD | tar -x -C "$tree"
+rm -rf "$tree/appdata_public"
+rsync -a --rsync-path='sudo rsync' "$tree/" vendor "$host:$nextcloud/apps/cms_pico/"
 ssh "$host" "set -e
     sudo chown -R $web_user: $nextcloud/apps/cms_pico
     cd $nextcloud
