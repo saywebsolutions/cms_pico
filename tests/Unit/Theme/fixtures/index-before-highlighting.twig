@@ -1,0 +1,49 @@
+{% extends "base.twig" %}
+
+{% set is_post = meta.date ? true : false %}
+
+{% block content %}
+    {% if meta.title %}
+    <h1>{{ meta.title }}</h1>
+    {% endif %}
+
+    {% if is_post %}
+    <p class="date"><time{% if date_iso %} datetime="{{ date_iso|e('html_attr') }}"{% endif %}>{{ meta.date_formatted }}</time></p>
+    {% endif %}
+
+    {% if meta.tags %}
+    <p class="tags">
+        {% for tag in meta.tags %}
+        {% set tagPage = null %}
+        {% for tp in pages("blog/tags") %}
+            {% if tp.meta.tag|lower == tag|lower %}{% set tagPage = tp %}{% endif %}
+        {% endfor %}
+        {% if tagPage %}<a class="tag" href="{{ tagPage.url }}">{{ tag }}</a>{% else %}<span class="tag">{{ tag }}</span>{% endif %}
+        {% endfor %}
+    </p>
+    {% endif %}
+
+    {{ content|raw }}
+
+    {% if is_post %}
+    {% include "partials/post-nav.twig" %}
+    {% endif %}
+
+    {% if config.comments_url and meta.comments is not same as(false) %}
+    <section id="comments">
+        <h2>{{ lang_texts.comments }}</h2>
+        <div id="remark42"></div>
+        <script nonce="{{ config.csp_nonce }}">
+            var remark_config = {
+                host: '{{ config.comments_url }}',
+                site_id: '{{ config.nextcloud_site }}',
+                url: window.location.origin + window.location.pathname,
+                theme: document.documentElement.getAttribute('data-theme')
+                    || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+                locale: 'sv-SE'
+            };
+        </script>
+        <script defer nonce="{{ config.csp_nonce }}" src="{{ config.comments_url }}/web/embed.js"></script>
+    </section>
+    {% endif %}
+{% endblock %}

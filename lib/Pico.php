@@ -758,9 +758,15 @@ class Pico extends PicoCore
 	private function getHtmlPurifierConfig(): HTMLPurifier_Config
 	{
 		$config = HTMLPurifier_Config::createDefault();
-		$config->set('HTML.Allowed', 'h1,h2,h3,h4,h5,h6,p,br,hr,ul,ol,li,a[href|target|rel],strong,em,b,i,u,s,code,pre,blockquote,img[src|alt|title|width|height],table,thead,tbody,tr,th,td,dl,dt,dd,span,div');
+		$config->set('HTML.Allowed', 'h1,h2,h3,h4,h5,h6,p,br,hr,ul,ol,li,a[href|target|rel],strong,em,b,i,u,s,code[class],pre,blockquote,img[src|alt|title|width|height],table,thead,tbody,tr,th,td,dl,dt,dd,span,div');
 		$config->set('Attr.AllowedFrameTargets', ['_blank']);
 		$config->set('Attr.AllowedRel', ['nofollow', 'noopener', 'noreferrer']);
+		// Only <code> may carry a class, and only one naming the language of a code block (for the theme's highlighting)
+		$config->set('Attr.AllowedClasses', [
+			'language-bash', 'language-sh', 'language-shell', 'language-console', 'language-php', 'language-sql',
+			'language-javascript', 'language-js', 'language-yaml', 'language-yml', 'language-apache', 'language-nginx',
+			'language-ini', 'language-dockerfile', 'language-xml', 'language-html', 'language-text', 'language-plaintext',
+		]);
 		// Exclude data: URIs to prevent XSS via SVG images and other vectors
 		$config->set('URI.AllowedSchemes', ['http' => true, 'https' => true, 'mailto' => true]);
 		$config->set('Cache.DefinitionImpl', null);

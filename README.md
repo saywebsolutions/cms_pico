@@ -110,7 +110,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
 - [x] **Comment counts** — with `comments_url` set, the default theme's blog index (all pages) and tag pages show "1 comment" / "5 comments" in the date line of a post that has comments, linked to its `#comments`. The visitor's browser asks Remark42 once for the whole list (same thread URL as the post page); the server makes no request, so the page cache is unaffected. Posts with `comments: false` or no comments show nothing
 - [ ] **Search improvements** — pre-built lunr index instead of client-side build on every page load
-- [ ] **Code highlighting** — syntax highlighting for fenced code blocks
+- [x] **Code highlighting** — syntax highlighting for code blocks in the default theme, light and dark, served by the website itself (highlight.js 11.11.1 with shell, PHP, SQL, JavaScript, YAML, Apache, nginx, ini, Dockerfile and HTML/XML, in `appdata/themes/default/highlight.min.js`). A block is highlighted when its fence names the language: ` ```bash ` (or `sh`, `shell`), `php`, `sql`, `javascript` (or `js`), `yaml` (or `yml`), `apache`, `nginx`, `ini`, `dockerfile`, `html` or `xml`. Every other block, unlabelled or labelled `text`, `plaintext` or `console`, stays as it is; the language is never guessed. Only pages with a code block load it (about 20.5 KB gzipped); without JavaScript code blocks look as before
 
 ### Phase 3 — Maintenance & workflow
 
@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-04** — Code highlighting in the default theme: code blocks of posts whose fence names one of the blog's languages (shell, PHP, SQL, JavaScript, YAML, Apache, nginx, ini, Dockerfile, HTML/XML) get token colours (4.5:1 contrast or more on the code background, light and dark) from a checked-in highlight.js limited to those languages; other blocks stay plain, the language is never guessed. Only pages with a code block load the script (19.2 KB gzipped) and the colours (about 1.2 KB); the HTML cleaner now keeps `language-…` classes from a fixed list on `<code>` and nothing else
 - **2026-12-04** — Deploy script: `scripts/deploy.sh <ssh-host> [site-url]` replaces the manual rsync steps (backup, copy, repair, cache flush, and a before/after count of sitemap and feed entries)
 - **2026-12-04** — A repair (`occ maintenance:repair`) while pages are requested no longer leaves websites answering `500`: themes and plugins are published into a new folder that `themes_etag`/`plugins_etag` name only once it is complete, the previously published folder is kept for requests still using it and removed when the next publish starts (so at most the current and the previous folder exist), and page requests never create a published folder or write those settings
 - **2026-12-04** — Dates and the footer are easier to read in the light scheme: their grey is now `#707070` (contrast 4.95:1 on white; was 3.54:1 and 2.85:1, under the 4.5:1 that WCAG AA asks for)

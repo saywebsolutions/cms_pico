@@ -38,11 +38,11 @@ class DefaultThemeTest extends TestCase
 	/**
 	 * Renders a real template of the default theme.
 	 */
-	private function render(string $template, array $variables, array $pages = [], array $folders = []): string
+	private function render(string $template, array $variables, array $pages = [], array $folders = [], array $sources = []): string
 	{
 		$templates = [];
 		foreach (self::TEMPLATES as $name) {
-			$templates[$name . '.twig'] = (string) file_get_contents(self::THEME_DIR . $name . '.twig');
+			$templates[$name . '.twig'] = $sources[$name] ?? (string) file_get_contents(self::THEME_DIR . $name . '.twig');
 		}
 		$twig = new Environment(new ArrayLoader($templates), ['autoescape' => 'html', 'strict_variables' => false]);
 		$twig->addFilter(new TwigFilter('link', function (string $page) {
@@ -1847,5 +1847,282 @@ class DefaultThemeTest extends TestCase
 
 		$this->assertStringNotContainsString('"</script>', $html);
 		$this->assertStringContainsString('var endpoint = "https://c.example/\u0022\u003C/script\u003E/api/v1/counts?site=w%26b";', $html);
+	}
+
+	/* Code highlighting */
+
+	private const HIGHLIGHT_LANGUAGES = ['bash', 'php', 'sql', 'javascript', 'yaml', 'apache', 'nginx', 'ini', 'dockerfile', 'xml'];
+
+	private const HIGHLIGHT_SCRIPT_TAG = '<script defer nonce="n0nce" src="/themes/default/highlight.min.js"></script>';
+
+	private function renderIndex(string $content, array $extra = [], array $sources = []): string
+	{
+		$variables = [
+			'meta' => ['title' => 'A page'],
+			'content' => $content,
+			'theme_url' => '/themes/default',
+			'config' => ['csp_nonce' => 'n0nce'],
+		];
+		return $this->render('index', array_replace($variables, $extra), [], [], $sources);
+	}
+
+	private function indexBeforeHighlighting(): string
+	{
+		return (string) file_get_contents(__DIR__ . '/fixtures/index-before-highlighting.twig');
+	}
+
+	public static function pageWithoutCodeBlockProvider(): array
+	{
+		return [
+			'no content' => ['', []],
+			'paragraphs' => ['<p>Hello</p><p>World</p>', []],
+			'inline code' => ['<p>Run <code>ls -la</code> and <code class="language-php">echo 1;</code></p>', []],
+			'word pre' => ['<p>A preview of the preamble</p>', []],
+			'post with comments' => [
+				'<p>Body <code>x</code></p>',
+				[
+					'meta' => ['title' => 'Post', 'date' => '2024-05-01', 'date_formatted' => 'May 1, 2024'],
+					'config' => ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example', 'nextcloud_site' => 'web'],
+				],
+			],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('pageWithoutCodeBlockProvider')]
+	public function testPageWithoutCodeBlockRendersAsBefore(string $content, array $extra): void
+	{
+		$expected = $this->renderIndex($content, $extra, ['index' => $this->indexBeforeHighlighting()]);
+		$html = $this->renderIndex($content, $extra);
+
+		$this->assertSame($expected, $html);
+		$this->assertStringNotContainsString('highlight.min.js', $html);
+		$this->assertStringNotContainsString('hljs', $html);
+		$this->assertStringNotContainsString('--hl-', $html);
+	}
+
+	public function testPageWithCodeBlockLoadsScriptAndColours(): void
+	{
+		$content = '<p>Run <code>ls</code>:</p><pre><code>ls -la /tmp' . "\n" . '</code></pre>';
+		$html = $this->renderIndex($content);
+		$head = substr($html, 0, (int) strpos($html, '</head>'));
+		$afterMain = substr($html, (int) strpos($html, '</main>'));
+
+		$this->assertSame(1, substr_count($html, self::HIGHLIGHT_SCRIPT_TAG));
+		$this->assertStringContainsString(self::HIGHLIGHT_SCRIPT_TAG, $afterMain);
+		$this->assertSame(1, substr_count($html, 'highlight.min.js'));
+
+		$this->assertSame(1, preg_match_all('#<style nonce="n0nce">(.*?)</style>#s', $head, $styles));
+		$this->assertStringContainsString('.hljs-keyword', $styles[1][0]);
+		$this->assertStringContainsString('--hl-keyword', $styles[1][0]);
+		$this->assertLessThan(strpos($head, '<style nonce="n0nce">'), (int) strpos($head, '/style.css'), 'colours come after the stylesheet');
+
+		$init = $this->highlightInitScript($html);
+		$this->assertStringContainsString('hljs.highlight(text, {language: language, ignoreIllegals: true})', $init);
+
+		// the content itself is printed unchanged
+		$this->assertStringContainsString($content, $html);
+	}
+
+	public function testLabelledCodeBlockAlsoLoadsHighlighting(): void
+	{
+		$html = $this->renderIndex('<pre><code class="language-php">&lt;?php echo 1;</code></pre>');
+		$this->assertSame(1, substr_count($html, self::HIGHLIGHT_SCRIPT_TAG));
+	}
+
+	public function testWithCodeBlockOnlyStyleAndScriptsAreAdded(): void
+	{
+		$content = '<pre><code>ls</code></pre>';
+		$expected = $this->renderIndex($content, [], ['index' => $this->indexBeforeHighlighting()]);
+		$html = $this->renderIndex($content);
+
+		$html = (string) preg_replace('#<style nonce="n0nce">.*?</style>#s', '', $html, 1, $styles);
+		$html = (string) preg_replace('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*<script nonce="n0nce">.*?</script>#s', '', $html, 1, $scripts);
+		$this->assertSame([1, 1], [$styles, $scripts]);
+		$this->assertSame(
+			(string) preg_replace('#\s+#', ' ', $expected),
+			(string) preg_replace('#\s+#', ' ', $html)
+		);
+	}
+
+	public function testOnlyIndexTemplateLoadsHighlighting(): void
+	{
+		foreach (self::TEMPLATES as $name) {
+			$source = (string) file_get_contents(self::THEME_DIR . $name . '.twig');
+			if ($name === 'index') {
+				$this->assertSame(1, substr_count($source, 'highlight.min.js'));
+			} else {
+				$this->assertStringNotContainsString('highlight.min.js', $source, $name);
+			}
+		}
+	}
+
+	private function highlightInitScript(string $html): string
+	{
+		$this->assertSame(1, preg_match('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*<script nonce="n0nce">(.*?)</script>#s', $html, $match));
+		return $match[1];
+	}
+
+	/** @return string the inline init script as written in index.twig */
+	private function highlightSource(): string
+	{
+		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
+		$this->assertSame(1, preg_match('#src="\{\{ theme_url \}\}/highlight.min.js"></script>\s*<script nonce="\{\{ config.csp_nonce \}\}">(.*?)</script>#s', $source, $script));
+		return $script[1];
+	}
+
+	public function testInitScriptHighlightsOnlyLabelledBlocksAndNeverGuesses(): void
+	{
+		$script = $this->highlightSource();
+
+		foreach (['highlightAuto', 'highlightAll', 'highlightElement', 'relevance', 'MIN_RELEVANCE', 'DETECTED'] as $word) {
+			$this->assertStringNotContainsString($word, $script);
+		}
+		$this->assertSame(1, substr_count($script, 'hljs.highlight('));
+		$this->assertStringContainsString('hljs.highlight(text, {language: language, ignoreIllegals: true})', $script);
+		// no known label leaves the language empty, and an empty language returns before anything is changed
+		$this->assertStringContainsString("var language = '';", $script);
+		$this->assertMatchesRegularExpression("/if \\(language === ''\\) \\{\\s*return;\\s*\\}.*hljs\\.highlight\\(/s", $script);
+		// the script never touches the class of a block
+		$this->assertStringNotContainsString('classList', $script);
+		$this->assertStringNotContainsString('removeAttribute', $script);
+		$this->assertStringNotContainsString('className =', $script);
+	}
+
+	public function testInitScriptMapsTheLabelsOfTheCleanerList(): void
+	{
+		$script = $this->highlightSource();
+		$this->assertSame(1, preg_match('/var LABELS = \{(.*?)\};/s', $script, $labels));
+		preg_match_all("/(\w+): '(\w*)'/", $labels[1], $pairs, PREG_SET_ORDER);
+		$map = [];
+		foreach ($pairs as $pair) {
+			$map[$pair[1]] = $pair[2];
+		}
+		ksort($map);
+
+		$this->assertSame([
+			'apache' => 'apache', 'bash' => 'bash', 'console' => '', 'dockerfile' => 'dockerfile', 'html' => 'xml',
+			'ini' => 'ini', 'javascript' => 'javascript', 'js' => 'javascript', 'nginx' => 'nginx', 'php' => 'php',
+			'plaintext' => '', 'sh' => 'bash', 'shell' => 'bash', 'sql' => 'sql', 'text' => '', 'xml' => 'xml',
+			'yaml' => 'yaml', 'yml' => 'yaml',
+		], $map);
+		foreach (array_unique(array_filter($map)) as $language) {
+			$this->assertContains($language, self::HIGHLIGHT_LANGUAGES);
+		}
+
+		// exactly the labels the HTML cleaner lets through on <code>
+		$pico = (string) file_get_contents(__DIR__ . '/../../../lib/Pico.php');
+		$this->assertSame(1, preg_match("/'Attr\\.AllowedClasses', \\[(.*?)\\]/s", $pico, $allowed));
+		preg_match_all("/'language-(\w+)'/", $allowed[1], $classes);
+		$cleaner = $classes[1];
+		sort($cleaner);
+		$this->assertSame(array_keys($map), $cleaner);
+	}
+
+	public function testInitScriptLeavesBlocksAloneOnAnyFailure(): void
+	{
+		$script = $this->highlightSource();
+
+		$this->assertStringContainsString("document.querySelectorAll('main pre > code')", $script, 'only code blocks, never inline code');
+		$this->assertStringContainsString('if (!hljs || !hljs.highlight) {', $script);
+		$this->assertStringContainsString('if (code.children.length) {', $script);
+		$this->assertStringContainsString("if (language === '') {", $script);
+		// each block saves its markup first and gets it back on any error or when the text changed
+		$this->assertMatchesRegularExpression('/var html = code\.innerHTML;.*try \{.*\} catch \(e\) \{\s*code\.innerHTML = html;/s', $script);
+		$this->assertStringContainsString('if (code.textContent !== text) {', $script);
+		$this->assertStringContainsString("document.addEventListener('DOMContentLoaded', run);", $script);
+	}
+
+	public function testHighlightingAddsNoElementsNoHandlersAndNoRequests(): void
+	{
+		$script = $this->highlightSource();
+		foreach (['createElement', 'appendChild', 'insertBefore', 'insertAdjacent', 'button', 'clipboard', 'line', 'fetch', 'XMLHttpRequest', 'http', 'eval('] as $word) {
+			$this->assertStringNotContainsStringIgnoringCase($word, $script);
+		}
+
+		$html = $this->renderIndex('<pre><code>ls</code></pre>');
+		$this->assertDoesNotMatchRegularExpression('/\son[a-z]+\s*=/i', $html, 'no inline event handlers');
+		$this->assertDoesNotMatchRegularExpression('#(src|href)="(https?:)?//#', $html, 'nothing from another host');
+		$this->assertStringNotContainsString('@font-face', $html);
+		$this->assertStringNotContainsString('@import', $html);
+		$this->assertStringNotContainsString('url(', $html);
+	}
+
+	/** @return string the body of the nonce'd <style> in index.twig */
+	private function highlightStyle(): string
+	{
+		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
+		$this->assertSame(1, preg_match_all('#<style nonce="\{\{ config.csp_nonce \}\}">(.*?)</style>#s', $source, $match));
+		return $match[1][0];
+	}
+
+	public function testTokenColoursOnlySetColourFromThemeProperties(): void
+	{
+		$style = $this->highlightStyle();
+		$root = $this->rootBlock($style);
+		$rules = substr($style, 0, $root[0]) . substr($style, $root[1]);
+		$pairs = $this->lightDarkPairs($root[2]);
+
+		$this->assertGreaterThanOrEqual(6, count($pairs));
+		$this->assertSame([], $this->literalColours($rules));
+		$this->assertStringNotContainsString('light-dark(', $rules);
+
+		preg_match_all('/([^{}]+)\{([^{}]*)\}/', $rules, $blocks, PREG_SET_ORDER);
+		$this->assertNotEmpty($blocks);
+		$used = [];
+		foreach ($blocks as $block) {
+			foreach (explode(',', $block[1]) as $selector) {
+				$this->assertMatchesRegularExpression('/^\.hljs-[\w-]+(\.[\w-]+)*( \.hljs-[\w-]+)?$/', trim($selector), 'only token classes');
+			}
+			$this->assertSame(1, preg_match('/^\s*color: var\((--hl-[\w-]+)\);\s*$/', $block[2], $declaration), 'only a colour: ' . $block[2]);
+			$this->assertArrayHasKey($declaration[1], $pairs);
+			$used[$declaration[1]] = true;
+		}
+		$this->assertEqualsCanonicalizing(array_keys($pairs), array_keys($used));
+	}
+
+	public function testEveryTokenColourMeetsContrastOnTheCodeBackground(): void
+	{
+		[, , $rootBody] = $this->rootBlock($this->readStylesheet());
+		$codeBackground = $this->lightDarkPairs($rootBody)['--color-code-bg'];
+		$this->assertSame(['#f5f5f5', '#1e1e1e'], $codeBackground);
+
+		$pairs = $this->lightDarkPairs($this->rootBlock($this->highlightStyle())[2]);
+		$this->assertNotEmpty($pairs);
+		foreach ($pairs as $name => $values) {
+			$this->assertStringStartsWith('--hl-', $name);
+			foreach (['light' => 0, 'dark' => 1] as $scheme => $index) {
+				$this->assertMatchesRegularExpression('/^#[0-9a-f]{3}([0-9a-f]{3})?$/i', $values[$index], $name);
+				$this->assertGreaterThanOrEqual(
+					4.5,
+					$this->contrast($values[$index], $codeBackground[$index]),
+					$scheme . ' ' . $name . ' on --color-code-bg'
+				);
+			}
+		}
+	}
+
+	public function testVendoredHighlightJsHasVersionSourceAndLicence(): void
+	{
+		$file = (string) file_get_contents(self::THEME_DIR . 'highlight.min.js');
+		$this->assertStringStartsWith('/*!', $file);
+		$header = substr($file, 0, (int) strpos($file, '*/'));
+
+		$this->assertStringContainsString('highlight.js 11.11.1', $header);
+		$this->assertStringContainsString('https://github.com/highlightjs/highlight.js', $header);
+		$this->assertStringContainsString('https://registry.npmjs.org/@highlightjs/cdn-assets/-/cdn-assets-11.11.1.tgz', $header);
+		$this->assertStringContainsString('BSD-3-Clause', $header);
+		$this->assertStringContainsString('BSD 3-Clause License', $header);
+		$this->assertStringContainsString('Copyright (c) 2006, Ivan Sagalaev.', $header);
+		$this->assertStringContainsString('THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"', $header);
+
+		$body = substr($file, strlen($header));
+		$this->assertStringStartsWith("*/\nvar hljs=function(){", $body);
+		$this->assertStringContainsString('n.versionString="11.11.1"', $body);
+		$this->assertStringNotContainsString('export{', $body);
+		preg_match_all('/hljs\.registerLanguage\("(\w+)"/', $body, $languages);
+		$this->assertSame(self::HIGHLIGHT_LANGUAGES, $languages[1]);
+		foreach (['fetch(', 'XMLHttpRequest', 'import(', 'eval(', 'new Function'] as $word) {
+			$this->assertStringNotContainsString($word, $body);
+		}
 	}
 }
