@@ -1,0 +1,24 @@
+name: Checks
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The image the factory checks this repository in (.factory/Dockerfile), on a public base image
+      - name: Build the check image
+        run: sed '1s|.*|FROM buildpack-deps:bookworm-curl|' .factory/Dockerfile | docker build -t checks -f - .factory/docker
+      - name: Dependencies match the image
+        run: docker run --rm -v "$PWD":/work -w /work checks pico-check deps
+      - name: Lint
+        run: docker run --rm -v "$PWD":/work -w /work checks pico-check lint
+      - name: Unit tests
+        run: docker run --rm -v "$PWD":/work -w /work checks pico-check test
