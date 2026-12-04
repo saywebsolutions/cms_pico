@@ -102,7 +102,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 ### Phase 2 — Theme & content polish
 
-- [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser). Follow-up: dates and footer are below 4.5:1 contrast in the light scheme
+- [x] **Dark mode** — `prefers-color-scheme` support in the default theme (the device's setting decides until the visitor uses the toggle in the header; the choice is kept in the browser).
 - [x] **Languages** — pages under `content/fr/` and `content/es/` get their language's menu texts, `<html lang>`, `hreflang` links and a language switcher; a page without a translation is left alone. For the business pages of saywebsolutions.com; blog posts stay English
 - [x] **Favicon** — put `favicon.png` or `favicon.ico` in the website's `assets/` folder; the default theme links it (png before ico) and `/favicon.ico` answers with the `.ico` or `.png` (without one: an empty `404`, no page). No icon is bundled
 - [x] **Logo** — put `logo.png` in the website's `assets/` folder (next to `favicon.png`); the default theme shows it at the start of the header, linked to the home page in place of the site title (which becomes its `alt` text), at most 48px high (so a 96px-high file is sharp on dense screens). One PNG for light and dark schemes; no SVG, and other names or subfolders don't count
@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-04** — Dates and the footer are easier to read in the light scheme: their grey is now `#707070` (contrast 4.95:1 on white; was 3.54:1 and 2.85:1, under the 4.5:1 that WCAG AA asks for)
 - **2026-12-04** — Comment counts in lists of posts: the blog index and tag pages show how many comments a post has, linked to them, asked from Remark42 by the visitor's browser in one request; without `comments_url` the lists are unchanged
 - **2026-12-03** — saywebsolutions.com: the "Comments Are Live" page moved from `/comments` to the blog post `/blog/comments-are-live`. Its old address could never be opened, because the comment engine answers at `/comments`; the sitemap no longer lists that dead address
 - **2026-12-03** — Blog index in pages of 20 posts: `blog` shows the newest, `blog/page/2` and on the older ones, linked with "Newer posts" and "Older posts"; a page that doesn't exist answers `404`
