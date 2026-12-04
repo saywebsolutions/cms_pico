@@ -34,6 +34,7 @@ use OCA\CMSPico\Files\LocalFolder;
 use OCA\CMSPico\Model\Theme;
 use OCA\CMSPico\Model\ThemeFactory;
 use OCP\Files\AlreadyExistsException;
+use OCP\Files\InvalidPathException;
 use OCP\Files\NotFoundException;
 
 class ThemesService
@@ -42,7 +43,15 @@ class ThemesService
 	private FileService $fileService;
 	private MiscService $miscService;
 	private ThemeFactory $themeFactory;
-	private bool $renewedETag = false;
+
+	/** @var LocalFolder|null folder a running batch publishes into, see startPublishing() */
+	private ?LocalFolder $stagingFolder = null;
+
+	/** @var array[]|null system themes of a running batch, see startPublishing() */
+	private ?array $stagedSystemThemes = null;
+
+	/** @var array[]|null custom themes of a running batch, see startPublishing() */
+	private ?array $stagedCustomThemes = null;
 
 	public function __construct(
 		ConfigService $configService,
@@ -92,6 +101,10 @@ class ThemesService
 	 */
 	public function getSystemThemes(): array
 	{
+		if ($this->stagedSystemThemes !== null) {
+			return $this->stagedSystemThemes;
+		}
+
 		$json = $this->configService->getAppValue(ConfigService::SYSTEM_THEMES);
 		return $json ? json_decode($json, true) : [];
 	}
@@ -101,6 +114,10 @@ class ThemesService
 	 */
 	public function getCustomThemes(): array
 	{
+		if ($this->stagedCustomThemes !== null) {
+			return $this->stagedCustomThemes;
+		}
+
 		$json = $this->configService->getAppValue(ConfigService::CUSTOM_THEMES);
 		return $json ? json_decode($json, true) : [];
 	}
@@ -148,11 +165,13 @@ class ThemesService
 			throw new ThemeNotFoundException($themeName, $e);
 		}
 
-		$themes = $this->getSystemThemes();
-		$themes[$themeName] = $this->publishTheme($systemThemeFolder, Theme::TYPE_SYSTEM);
-		$this->configService->setAppValue(ConfigService::SYSTEM_THEMES, json_encode($themes));
+		$theme = $this->publishTheme($systemThemeFolder, Theme::TYPE_SYSTEM);
 
-		return $themes[$themeName];
+		$themes = $this->getSystemThemes();
+		$themes[$themeName] = $theme->toArray();
+		$this->setSystemThemes($themes);
+
+		return $theme;
 	}
 
 	/**
@@ -182,14 +201,46 @@ class ThemesService
 			throw new ThemeNotFoundException($themeName, $e);
 		}
 
-		$themes = $this->getCustomThemes();
-		$themes[$themeName] = $this->publishTheme($appDataThemeFolder, Theme::TYPE_CUSTOM);
-		$this->configService->setAppValue(ConfigService::CUSTOM_THEMES, json_encode($themes));
+		$theme = $this->publishTheme($appDataThemeFolder, Theme::TYPE_CUSTOM);
 
-		return $themes[$themeName];
+		$themes = $this->getCustomThemes();
+		$themes[$themeName] = $theme->toArray();
+		$this->setCustomThemes($themes);
+
+		return $theme;
 	}
 
 	/**
+	 * @param array[] $themes
+	 */
+	private function setSystemThemes(array $themes): void
+	{
+		if ($this->stagedSystemThemes !== null) {
+			$this->stagedSystemThemes = $themes;
+		} else {
+			$this->configService->setAppValue(ConfigService::SYSTEM_THEMES, json_encode($themes));
+		}
+	}
+
+	/**
+	 * @param array[] $themes
+	 */
+	private function setCustomThemes(array $themes): void
+	{
+		if ($this->stagedCustomThemes !== null) {
+			$this->stagedCustomThemes = $themes;
+		} else {
+			$this->configService->setAppValue(ConfigService::CUSTOM_THEMES, json_encode($themes));
+		}
+	}
+
+	/**
+	 * Publishes a theme.
+	 *
+	 * Within a batch (see startPublishing()) the theme is copied to the batch's staging folder. Otherwise
+	 * the published themes are copied to a new folder together with the new theme, and only then the new
+	 * folder replaces the published one. Page requests thus never see a missing or incomplete folder.
+	 *
 	 * @param FolderInterface $themeSourceFolder
 	 * @param int             $themeType
 	 *
@@ -198,7 +249,36 @@ class ThemesService
 	 */
 	private function publishTheme(FolderInterface $themeSourceFolder, int $themeType): Theme
 	{
-		$publicThemesFolder = $this->getThemesFolder(true);
+		if ($this->stagingFolder !== null) {
+			return $this->copyThemeTo($themeSourceFolder, $themeType, $this->stagingFolder);
+		}
+
+		$this->removeOldThemesFolders();
+		$stagingFolder = $this->createStagingFolder(true);
+
+		try {
+			$theme = $this->copyThemeTo($themeSourceFolder, $themeType, $stagingFolder);
+		} catch (\Throwable $e) {
+			$this->discardStagingFolder($stagingFolder);
+			throw $e;
+		}
+
+		$this->switchThemesFolder($stagingFolder);
+		return $theme;
+	}
+
+	/**
+	 * @param FolderInterface $themeSourceFolder
+	 * @param int             $themeType
+	 * @param LocalFolder     $targetFolder
+	 *
+	 * @return Theme
+	 * @throws ThemeAlreadyExistsException
+	 */
+	private function copyThemeTo(FolderInterface $themeSourceFolder, int $themeType, LocalFolder $targetFolder): Theme
+	{
+		/** @var LocalFolder $publicThemesFolder */
+		$publicThemesFolder = $targetFolder->fakeRoot();
 
 		$themeName = $themeSourceFolder->getName();
 		$themeSourceFolder->sync();
@@ -216,6 +296,142 @@ class ThemesService
 	}
 
 	/**
+	 * Starts publishing all themes anew.
+	 *
+	 * Themes published until finishPublishing() go to a new, empty folder and are registered in place of
+	 * the current ones. Page requests are answered from the current themes meanwhile.
+	 */
+	public function startPublishing(): void
+	{
+		if ($this->stagingFolder !== null) {
+			throw new \LogicException('Publishing Pico CMS themes has been started already');
+		}
+
+		$this->removeOldThemesFolders();
+		$this->stagingFolder = $this->createStagingFolder(false);
+		$this->stagedSystemThemes = [];
+		$this->stagedCustomThemes = [];
+	}
+
+	/**
+	 * Makes the themes published since startPublishing() the published themes.
+	 */
+	public function finishPublishing(): void
+	{
+		if ($this->stagingFolder === null) {
+			throw new \LogicException('Publishing Pico CMS themes has not been started');
+		}
+
+		$stagingFolder = $this->stagingFolder;
+		$systemThemes = $this->stagedSystemThemes;
+		$customThemes = $this->stagedCustomThemes;
+
+		$this->stagingFolder = null;
+		$this->stagedSystemThemes = null;
+		$this->stagedCustomThemes = null;
+
+		$this->switchThemesFolder($stagingFolder);
+		$this->setSystemThemes($systemThemes);
+		$this->setCustomThemes($customThemes);
+	}
+
+	/**
+	 * Drops the themes published since startPublishing(), leaving the published themes as they are.
+	 */
+	public function abortPublishing(): void
+	{
+		if ($this->stagingFolder === null) {
+			return;
+		}
+
+		$stagingFolder = $this->stagingFolder;
+
+		$this->stagingFolder = null;
+		$this->stagedSystemThemes = null;
+		$this->stagedCustomThemes = null;
+
+		$this->discardStagingFolder($stagingFolder);
+	}
+
+	/**
+	 * Creates a new folder next to the published themes folder to publish themes into.
+	 *
+	 * @param bool $copyPublished whether to copy the currently published themes into the new folder
+	 *
+	 * @return LocalFolder
+	 */
+	protected function createStagingFolder(bool $copyPublished): LocalFolder
+	{
+		$themesBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_THEMES);
+
+		/** @var LocalFolder $stagingFolder */
+		$stagingFolder = $themesBaseFolder->newFolder($this->miscService->getRandom());
+
+		if ($copyPublished) {
+			try {
+				$themesFolder = $this->getPublishedThemesFolder();
+			} catch (NotFoundException $e) {
+				$themesFolder = null;
+			}
+
+			try {
+				if ($themesFolder !== null) {
+					foreach ($themesFolder->listing() as $node) {
+						$node->copy($stagingFolder);
+					}
+				}
+			} catch (\Throwable $e) {
+				$this->discardStagingFolder($stagingFolder);
+				throw $e;
+			}
+		}
+
+		return $stagingFolder;
+	}
+
+	/**
+	 * @param LocalFolder $stagingFolder
+	 */
+	protected function discardStagingFolder(LocalFolder $stagingFolder): void
+	{
+		$stagingFolder->delete();
+	}
+
+	/**
+	 * Makes a completely filled folder the published themes folder.
+	 *
+	 * The previously published folder is kept, so that page requests which still use the old themes ETag
+	 * are answered from the old themes; it is removed when the next publish starts.
+	 *
+	 * @param LocalFolder $themesFolder
+	 */
+	private function switchThemesFolder(LocalFolder $themesFolder): void
+	{
+		$this->configService->setAppValue(ConfigService::THEMES_ETAG, $themesFolder->getName());
+	}
+
+	/**
+	 * Removes all folders next to the published themes folder, i.e. the previously published folder and leftovers.
+	 *
+	 * Called when a publish starts, so that at most the current and the previous folder exist afterwards.
+	 */
+	private function removeOldThemesFolders(): void
+	{
+		$themesETag = $this->configService->getAppValue(ConfigService::THEMES_ETAG);
+
+		$themesBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_THEMES);
+		foreach ($themesBaseFolder->listing() as $node) {
+			if ($node->getName() !== $themesETag) {
+				try {
+					$node->delete();
+				} catch (NotFoundException $e) {
+					// deleted concurrently
+				}
+			}
+		}
+	}
+
+	/**
 	 * @param string $themeName
 	 *
 	 * @throws ThemeNotFoundException
@@ -226,10 +442,8 @@ class ThemesService
 			throw new ThemeNotFoundException($themeName);
 		}
 
-		$publicThemesFolder = $this->getThemesFolder();
-
 		try {
-			$publicThemesFolder->getFolder($themeName)->delete();
+			$this->getThemesFolder()->getFolder($themeName)->delete();
 		} catch (NotFoundException $e) {
 			throw new ThemeNotFoundException($themeName, $e);
 		}
@@ -279,42 +493,38 @@ class ThemesService
 	}
 
 	/**
-	 * @param bool $renewETag
-	 * @param bool $forceRenewETag
+	 * Returns the published themes folder.
+	 *
+	 * This never creates a folder nor changes the themes ETag; publishing themes does.
 	 *
 	 * @return LocalFolder
+	 * @throws NotFoundException
 	 */
-	public function getThemesFolder(bool $renewETag = false, bool $forceRenewETag = false): LocalFolder
+	public function getThemesFolder(): LocalFolder
 	{
-		$themesBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_THEMES);
-
 		/** @var LocalFolder $themesFolder */
-		$themesFolder = null;
+		$themesFolder = $this->getPublishedThemesFolder()->fakeRoot();
+		return $themesFolder;
+	}
 
+	/**
+	 * @return LocalFolder
+	 * @throws NotFoundException
+	 */
+	protected function getPublishedThemesFolder(): LocalFolder
+	{
 		$themesETag = $this->configService->getAppValue(ConfigService::THEMES_ETAG);
-		if ($themesETag) {
-			try {
-				$themesFolder = $themesBaseFolder->getFolder($themesETag);
-			} catch (NotFoundException $e) {
-				// ETag folder was deleted externally, will be recreated below
-				$themesFolder = null;
-			}
+		if (!$themesETag) {
+			throw new NotFoundException();
 		}
 
-		if (($renewETag && !$this->renewedETag) || $forceRenewETag || !$themesFolder) {
-			$themesETag = $this->miscService->getRandom();
-
-			if ($themesFolder) {
-				$themesFolder = $themesFolder->rename($themesETag);
-			} else {
-				$themesFolder = $themesBaseFolder->newFolder($themesETag);
-			}
-
-			$this->configService->setAppValue(ConfigService::THEMES_ETAG, $themesETag);
-			$this->renewedETag = true;
+		try {
+			/** @var LocalFolder $themesFolder */
+			$themesFolder = $this->fileService->getPublicFolder(PicoService::DIR_THEMES)->getFolder($themesETag);
+			return $themesFolder;
+		} catch (InvalidPathException $e) {
+			throw new NotFoundException();
 		}
-
-		return $themesFolder->fakeRoot();
 	}
 
 	/**

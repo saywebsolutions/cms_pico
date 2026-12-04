@@ -25,11 +25,38 @@ declare(strict_types=1);
 namespace OCA\CMSPico\Tests\Utils\Mocks\Service;
 
 use OCA\CMSPico\Files\LocalFolder;
+use OCP\Files\NotFoundException;
 
+/**
+ * Publishes plugins in place, so that paths the tests compute beforehand stay valid.
+ */
 class PluginsService extends \OCA\CMSPico\Service\PluginsService
 {
-	public function getPluginsFolder(bool $renewETag = false, bool $forceRenewETag = false): LocalFolder
+	protected function createStagingFolder(bool $copyPublished): LocalFolder
 	{
-		return parent::getPluginsFolder(false, false);
+		try {
+			$pluginsFolder = $this->getPublishedPluginsFolder();
+		} catch (NotFoundException $e) {
+			return parent::createStagingFolder($copyPublished);
+		}
+
+		if (!$copyPublished) {
+			$pluginsFolder->truncate();
+		}
+
+		return $pluginsFolder;
+	}
+
+	protected function discardStagingFolder(LocalFolder $stagingFolder): void
+	{
+		try {
+			if ($this->getPublishedPluginsFolder()->getName() === $stagingFolder->getName()) {
+				return;
+			}
+		} catch (NotFoundException $e) {
+			// the staging folder isn't the published folder
+		}
+
+		parent::discardStagingFolder($stagingFolder);
 	}
 }

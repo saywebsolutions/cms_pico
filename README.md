@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-04** — A repair (`occ maintenance:repair`) while pages are requested no longer leaves websites answering `500`: themes and plugins are published into a new folder that `themes_etag`/`plugins_etag` name only once it is complete, the previously published folder is kept for requests still using it and removed when the next publish starts (so at most the current and the previous folder exist), and page requests never create a published folder or write those settings
 - **2026-12-04** — Dates and the footer are easier to read in the light scheme: their grey is now `#707070` (contrast 4.95:1 on white; was 3.54:1 and 2.85:1, under the 4.5:1 that WCAG AA asks for)
 - **2026-12-04** — Comment counts in lists of posts: the blog index and tag pages show how many comments a post has, linked to them, asked from Remark42 by the visitor's browser in one request; without `comments_url` the lists are unchanged
 - **2026-12-03** — saywebsolutions.com: the "Comments Are Live" page moved from `/comments` to the blog post `/blog/comments-are-live`. Its old address could never be opened, because the comment engine answers at `/comments`; the sitemap no longer lists that dead address

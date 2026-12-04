@@ -42,7 +42,15 @@ class PluginsService
 	private FileService $fileService;
 	private MiscService $miscService;
 	private PluginFactory $pluginFactory;
-	private bool $renewedETag = false;
+
+	/** @var LocalFolder|null folder a running batch publishes into, see startPublishing() */
+	private ?LocalFolder $stagingFolder = null;
+
+	/** @var array[]|null system plugins of a running batch, see startPublishing() */
+	private ?array $stagedSystemPlugins = null;
+
+	/** @var array[]|null custom plugins of a running batch, see startPublishing() */
+	private ?array $stagedCustomPlugins = null;
 
 	public function __construct(
 		ConfigService $configService,
@@ -69,6 +77,10 @@ class PluginsService
 	 */
 	public function getSystemPlugins(): array
 	{
+		if ($this->stagedSystemPlugins !== null) {
+			return $this->stagedSystemPlugins;
+		}
+
 		$json = $this->configService->getAppValue(ConfigService::SYSTEM_PLUGINS);
 		return $json ? json_decode($json, true) : [];
 	}
@@ -78,6 +90,10 @@ class PluginsService
 	 */
 	public function getCustomPlugins(): array
 	{
+		if ($this->stagedCustomPlugins !== null) {
+			return $this->stagedCustomPlugins;
+		}
+
 		$json = $this->configService->getAppValue(ConfigService::CUSTOM_PLUGINS);
 		return $json ? json_decode($json, true) : [];
 	}
@@ -125,11 +141,13 @@ class PluginsService
 			throw new PluginNotFoundException($pluginName, $e);
 		}
 
-		$plugins = $this->getSystemPlugins();
-		$plugins[$pluginName] = $this->publishPlugin($systemPluginFolder, Plugin::TYPE_SYSTEM);
-		$this->configService->setAppValue(ConfigService::SYSTEM_PLUGINS, json_encode($plugins));
+		$plugin = $this->publishPlugin($systemPluginFolder, Plugin::TYPE_SYSTEM);
 
-		return $plugins[$pluginName];
+		$plugins = $this->getSystemPlugins();
+		$plugins[$pluginName] = $plugin->toArray();
+		$this->setSystemPlugins($plugins);
+
+		return $plugin;
 	}
 
 	/**
@@ -159,14 +177,46 @@ class PluginsService
 			throw new PluginNotFoundException($pluginName, $e);
 		}
 
-		$plugins = $this->getCustomPlugins();
-		$plugins[$pluginName] = $this->publishPlugin($appDataPluginFolder, Plugin::TYPE_CUSTOM);
-		$this->configService->setAppValue(ConfigService::CUSTOM_PLUGINS, json_encode($plugins));
+		$plugin = $this->publishPlugin($appDataPluginFolder, Plugin::TYPE_CUSTOM);
 
-		return $plugins[$pluginName];
+		$plugins = $this->getCustomPlugins();
+		$plugins[$pluginName] = $plugin->toArray();
+		$this->setCustomPlugins($plugins);
+
+		return $plugin;
 	}
 
 	/**
+	 * @param array[] $plugins
+	 */
+	private function setSystemPlugins(array $plugins): void
+	{
+		if ($this->stagedSystemPlugins !== null) {
+			$this->stagedSystemPlugins = $plugins;
+		} else {
+			$this->configService->setAppValue(ConfigService::SYSTEM_PLUGINS, json_encode($plugins));
+		}
+	}
+
+	/**
+	 * @param array[] $plugins
+	 */
+	private function setCustomPlugins(array $plugins): void
+	{
+		if ($this->stagedCustomPlugins !== null) {
+			$this->stagedCustomPlugins = $plugins;
+		} else {
+			$this->configService->setAppValue(ConfigService::CUSTOM_PLUGINS, json_encode($plugins));
+		}
+	}
+
+	/**
+	 * Publishes a plugin.
+	 *
+	 * Within a batch (see startPublishing()) the plugin is copied to the batch's staging folder. Otherwise
+	 * the published plugins are copied to a new folder together with the new plugin, and only then the new
+	 * folder replaces the published one. Page requests thus never see a missing or incomplete folder.
+	 *
 	 * @param FolderInterface $pluginSourceFolder
 	 * @param int             $pluginType
 	 *
@@ -175,7 +225,36 @@ class PluginsService
 	 */
 	private function publishPlugin(FolderInterface $pluginSourceFolder, int $pluginType): Plugin
 	{
-		$publicPluginsFolder = $this->getPluginsFolder(true);
+		if ($this->stagingFolder !== null) {
+			return $this->copyPluginTo($pluginSourceFolder, $pluginType, $this->stagingFolder);
+		}
+
+		$this->removeOldPluginsFolders();
+		$stagingFolder = $this->createStagingFolder(true);
+
+		try {
+			$plugin = $this->copyPluginTo($pluginSourceFolder, $pluginType, $stagingFolder);
+		} catch (\Throwable $e) {
+			$this->discardStagingFolder($stagingFolder);
+			throw $e;
+		}
+
+		$this->switchPluginsFolder($stagingFolder);
+		return $plugin;
+	}
+
+	/**
+	 * @param FolderInterface $pluginSourceFolder
+	 * @param int             $pluginType
+	 * @param LocalFolder     $targetFolder
+	 *
+	 * @return Plugin
+	 * @throws PluginAlreadyExistsException
+	 */
+	private function copyPluginTo(FolderInterface $pluginSourceFolder, int $pluginType, LocalFolder $targetFolder): Plugin
+	{
+		/** @var LocalFolder $publicPluginsFolder */
+		$publicPluginsFolder = $targetFolder->fakeRoot();
 
 		$pluginName = $pluginSourceFolder->getName();
 		$pluginSourceFolder->sync();
@@ -193,6 +272,142 @@ class PluginsService
 	}
 
 	/**
+	 * Starts publishing all plugins anew.
+	 *
+	 * Plugins published until finishPublishing() go to a new, empty folder and are registered in place of
+	 * the current ones. Page requests are answered from the current plugins meanwhile.
+	 */
+	public function startPublishing(): void
+	{
+		if ($this->stagingFolder !== null) {
+			throw new \LogicException('Publishing Pico CMS plugins has been started already');
+		}
+
+		$this->removeOldPluginsFolders();
+		$this->stagingFolder = $this->createStagingFolder(false);
+		$this->stagedSystemPlugins = [];
+		$this->stagedCustomPlugins = [];
+	}
+
+	/**
+	 * Makes the plugins published since startPublishing() the published plugins.
+	 */
+	public function finishPublishing(): void
+	{
+		if ($this->stagingFolder === null) {
+			throw new \LogicException('Publishing Pico CMS plugins has not been started');
+		}
+
+		$stagingFolder = $this->stagingFolder;
+		$systemPlugins = $this->stagedSystemPlugins;
+		$customPlugins = $this->stagedCustomPlugins;
+
+		$this->stagingFolder = null;
+		$this->stagedSystemPlugins = null;
+		$this->stagedCustomPlugins = null;
+
+		$this->switchPluginsFolder($stagingFolder);
+		$this->setSystemPlugins($systemPlugins);
+		$this->setCustomPlugins($customPlugins);
+	}
+
+	/**
+	 * Drops the plugins published since startPublishing(), leaving the published plugins as they are.
+	 */
+	public function abortPublishing(): void
+	{
+		if ($this->stagingFolder === null) {
+			return;
+		}
+
+		$stagingFolder = $this->stagingFolder;
+
+		$this->stagingFolder = null;
+		$this->stagedSystemPlugins = null;
+		$this->stagedCustomPlugins = null;
+
+		$this->discardStagingFolder($stagingFolder);
+	}
+
+	/**
+	 * Creates a new folder next to the published plugins folder to publish plugins into.
+	 *
+	 * @param bool $copyPublished whether to copy the currently published plugins into the new folder
+	 *
+	 * @return LocalFolder
+	 */
+	protected function createStagingFolder(bool $copyPublished): LocalFolder
+	{
+		$pluginsBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_PLUGINS);
+
+		/** @var LocalFolder $stagingFolder */
+		$stagingFolder = $pluginsBaseFolder->newFolder($this->miscService->getRandom());
+
+		if ($copyPublished) {
+			try {
+				$pluginsFolder = $this->getPublishedPluginsFolder();
+			} catch (NotFoundException $e) {
+				$pluginsFolder = null;
+			}
+
+			try {
+				if ($pluginsFolder !== null) {
+					foreach ($pluginsFolder->listing() as $node) {
+						$node->copy($stagingFolder);
+					}
+				}
+			} catch (\Throwable $e) {
+				$this->discardStagingFolder($stagingFolder);
+				throw $e;
+			}
+		}
+
+		return $stagingFolder;
+	}
+
+	/**
+	 * @param LocalFolder $stagingFolder
+	 */
+	protected function discardStagingFolder(LocalFolder $stagingFolder): void
+	{
+		$stagingFolder->delete();
+	}
+
+	/**
+	 * Makes a completely filled folder the published plugins folder.
+	 *
+	 * The previously published folder is kept, so that page requests which still use the old plugins ETag
+	 * are answered from the old plugins; it is removed when the next publish starts.
+	 *
+	 * @param LocalFolder $pluginsFolder
+	 */
+	private function switchPluginsFolder(LocalFolder $pluginsFolder): void
+	{
+		$this->configService->setAppValue(ConfigService::PLUGINS_ETAG, $pluginsFolder->getName());
+	}
+
+	/**
+	 * Removes all folders next to the published plugins folder, i.e. the previously published folder and leftovers.
+	 *
+	 * Called when a publish starts, so that at most the current and the previous folder exist afterwards.
+	 */
+	private function removeOldPluginsFolders(): void
+	{
+		$pluginsETag = $this->configService->getAppValue(ConfigService::PLUGINS_ETAG);
+
+		$pluginsBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_PLUGINS);
+		foreach ($pluginsBaseFolder->listing() as $node) {
+			if ($node->getName() !== $pluginsETag) {
+				try {
+					$node->delete();
+				} catch (NotFoundException $e) {
+					// deleted concurrently
+				}
+			}
+		}
+	}
+
+	/**
 	 * @param string $pluginName
 	 *
 	 * @throws PluginNotFoundException
@@ -203,10 +418,8 @@ class PluginsService
 			throw new PluginNotFoundException($pluginName);
 		}
 
-		$publicPluginsFolder = $this->getPluginsFolder();
-
 		try {
-			$publicPluginsFolder->getFolder($pluginName)->delete();
+			$this->getPluginsFolder()->getFolder($pluginName)->delete();
 		} catch (NotFoundException $e) {
 			throw new PluginNotFoundException($pluginName, $e);
 		}
@@ -259,42 +472,38 @@ class PluginsService
 	}
 
 	/**
-	 * @param bool $renewETag
-	 * @param bool $forceRenewETag
+	 * Returns the published plugins folder.
+	 *
+	 * This never creates a folder nor changes the plugins ETag; publishing plugins does.
 	 *
 	 * @return LocalFolder
+	 * @throws NotFoundException
 	 */
-	public function getPluginsFolder(bool $renewETag = false, bool $forceRenewETag = false): LocalFolder
+	public function getPluginsFolder(): LocalFolder
 	{
-		$pluginsBaseFolder = $this->fileService->getPublicFolder(PicoService::DIR_PLUGINS);
-
 		/** @var LocalFolder $pluginsFolder */
-		$pluginsFolder = null;
+		$pluginsFolder = $this->getPublishedPluginsFolder()->fakeRoot();
+		return $pluginsFolder;
+	}
 
+	/**
+	 * @return LocalFolder
+	 * @throws NotFoundException
+	 */
+	protected function getPublishedPluginsFolder(): LocalFolder
+	{
 		$pluginsETag = $this->configService->getAppValue(ConfigService::PLUGINS_ETAG);
-		if ($pluginsETag) {
-			try {
-				$pluginsFolder = $pluginsBaseFolder->getFolder($pluginsETag);
-			} catch (NotFoundException $e) {
-				// ETag folder was deleted externally, will be recreated below
-				$pluginsFolder = null;
-			}
+		if (!$pluginsETag) {
+			throw new NotFoundException();
 		}
 
-		if (($renewETag && !$this->renewedETag) || $forceRenewETag || !$pluginsFolder) {
-			$pluginsETag = $this->miscService->getRandom();
-
-			if ($pluginsFolder) {
-				$pluginsFolder = $pluginsFolder->rename($pluginsETag);
-			} else {
-				$pluginsFolder = $pluginsBaseFolder->newFolder($pluginsETag);
-			}
-
-			$this->configService->setAppValue(ConfigService::PLUGINS_ETAG, $pluginsETag);
-			$this->renewedETag = true;
+		try {
+			/** @var LocalFolder $pluginsFolder */
+			$pluginsFolder = $this->fileService->getPublicFolder(PicoService::DIR_PLUGINS)->getFolder($pluginsETag);
+			return $pluginsFolder;
+		} catch (InvalidPathException $e) {
+			throw new NotFoundException();
 		}
-
-		return $pluginsFolder->fakeRoot();
 	}
 
 	/**

@@ -34,6 +34,7 @@ use OCA\CMSPico\Exceptions\ThemeNotCompatibleException;
 use OCA\CMSPico\Exceptions\ThemeNotFoundException;
 use OCA\CMSPico\Exceptions\WebsiteInvalidFilesystemException;
 use OCA\CMSPico\Exceptions\WebsiteNotPermittedException;
+use OCA\CMSPico\Files\LocalFolder;
 use OCA\CMSPico\Files\StorageFolder;
 use OCA\CMSPico\Model\PicoPage;
 use OCA\CMSPico\Model\Website;
@@ -256,17 +257,17 @@ class PicoService
 		try {
 			$relativePath = $this->miscService->getRelativePath($absolutePath, $basePath);
 		} catch (InvalidPathException $e) {
-			$folder = $this->pluginsService->getPluginsFolder();
 			$basePath = $this->pluginsService->getPluginsPath();
 
 			try {
 				$relativePath = $this->miscService->getRelativePath($absolutePath, $basePath);
+				$folder = $this->getPublishedFolder([ $this->pluginsService, 'getPluginsFolder' ]);
 			} catch (InvalidPathException $e) {
-				$folder = $this->themesService->getThemesFolder();
 				$basePath = $this->themesService->getThemesPath();
 
 				try {
 					$relativePath = $this->miscService->getRelativePath($absolutePath, $basePath);
+					$folder = $this->getPublishedFolder([ $this->themesService, 'getThemesFolder' ]);
 				} catch (InvalidPathException $e) {
 					$folder = $this->getConfigFolder();
 					$basePath = $this->getConfigPath();
@@ -283,6 +284,23 @@ class PicoService
 		}
 
 		return [ $folder, rtrim($basePath, '/'), $relativePath ];
+	}
+
+	/**
+	 * Looks up the published plugins or themes folder; a page request never creates it.
+	 *
+	 * @param callable $lookup
+	 *
+	 * @return LocalFolder
+	 * @throws InvalidPathException
+	 */
+	private function getPublishedFolder(callable $lookup): LocalFolder
+	{
+		try {
+			return $lookup();
+		} catch (NotFoundException $e) {
+			throw new InvalidPathException();
+		}
 	}
 
 	/**

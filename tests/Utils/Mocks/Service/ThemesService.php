@@ -25,11 +25,38 @@ declare(strict_types=1);
 namespace OCA\CMSPico\Tests\Utils\Mocks\Service;
 
 use OCA\CMSPico\Files\LocalFolder;
+use OCP\Files\NotFoundException;
 
+/**
+ * Publishes themes in place, so that paths the tests compute beforehand stay valid.
+ */
 class ThemesService extends \OCA\CMSPico\Service\ThemesService
 {
-	public function getThemesFolder(bool $renewETag = false, bool $forceRenewETag = false): LocalFolder
+	protected function createStagingFolder(bool $copyPublished): LocalFolder
 	{
-		return parent::getThemesFolder(false, false);
+		try {
+			$themesFolder = $this->getPublishedThemesFolder();
+		} catch (NotFoundException $e) {
+			return parent::createStagingFolder($copyPublished);
+		}
+
+		if (!$copyPublished) {
+			$themesFolder->truncate();
+		}
+
+		return $themesFolder;
+	}
+
+	protected function discardStagingFolder(LocalFolder $stagingFolder): void
+	{
+		try {
+			if ($this->getPublishedThemesFolder()->getName() === $stagingFolder->getName()) {
+				return;
+			}
+		} catch (NotFoundException $e) {
+			// the staging folder isn't the published folder
+		}
+
+		parent::discardStagingFolder($stagingFolder);
 	}
 }

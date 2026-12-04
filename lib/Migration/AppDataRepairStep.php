@@ -253,17 +253,34 @@ class AppDataRepairStep implements IRepairStep
 	}
 
 	/**
+	 * Publishes all themes into a new folder, which replaces the published themes folder only once it is
+	 * complete. Page requests are thus answered from either the old or the new themes meanwhile.
+	 *
 	 * @return void
 	 */
 	private function publishThemes(): void
 	{
-		$publicThemesFolder = $this->fileService->getPublicFolder(PicoService::DIR_THEMES);
-		$publicThemesFolder->truncate();
+		$oldSystemThemes = $this->themesService->getSystemThemes();
+		$oldCustomThemes = $this->themesService->getCustomThemes();
 
-		$this->configService->deleteAppValue(ConfigService::THEMES_ETAG);
+		$this->themesService->startPublishing();
 
-		$this->publishSystemThemes();
-		$this->publishCustomThemes();
+		try {
+			$this->publishSystemThemes();
+			$this->publishCustomThemes($oldCustomThemes);
+			$this->themesService->finishPublishing();
+		} catch (\Throwable $e) {
+			$this->themesService->abortPublishing();
+			throw $e;
+		}
+
+		$oldSystemThemes = array_keys($oldSystemThemes);
+		$newSystemThemes = array_keys($this->themesService->getSystemThemes());
+		$this->logChanges('Pico CMS system theme', $newSystemThemes, $oldSystemThemes, true);
+
+		$oldCustomThemes = array_keys($oldCustomThemes);
+		$newCustomThemes = array_keys($this->themesService->getCustomThemes());
+		$this->logChanges('Pico CMS custom theme', $newCustomThemes, $oldCustomThemes);
 	}
 
 	/**
@@ -273,30 +290,22 @@ class AppDataRepairStep implements IRepairStep
 	{
 		$systemThemesFolder = $this->fileService->getSystemFolder(PicoService::DIR_THEMES);
 
-		$oldSystemThemes = $this->themesService->getSystemThemes();
-		$this->configService->deleteAppValue(ConfigService::SYSTEM_THEMES);
-
 		foreach ($systemThemesFolder as $themeFolder) {
 			$themeName = $themeFolder->getName();
 			if ($themeFolder->isFolder()) {
 				$this->themesService->publishSystemTheme($themeName);
 			}
 		}
-
-		$oldSystemThemes = array_keys($oldSystemThemes);
-		$newSystemThemes = array_keys($this->themesService->getSystemThemes());
-		$this->logChanges('Pico CMS system theme', $newSystemThemes, $oldSystemThemes, true);
 	}
 
 	/**
+	 * @param array[] $oldCustomThemes
+	 *
 	 * @return void
 	 */
-	private function publishCustomThemes(): void
+	private function publishCustomThemes(array $oldCustomThemes): void
 	{
 		$appDataThemesFolder = $this->fileService->getAppDataFolder(PicoService::DIR_THEMES);
-
-		$oldCustomThemes = $this->themesService->getCustomThemes();
-		$this->configService->deleteAppValue(ConfigService::CUSTOM_THEMES);
 
 		$systemThemes = $this->themesService->getSystemThemes();
 		foreach ($appDataThemesFolder as $themeFolder) {
@@ -307,24 +316,37 @@ class AppDataRepairStep implements IRepairStep
 				}
 			}
 		}
-
-		$oldCustomThemes = array_keys($oldCustomThemes);
-		$newCustomThemes = array_keys($this->themesService->getCustomThemes());
-		$this->logChanges('Pico CMS custom theme', $newCustomThemes, $oldCustomThemes);
 	}
 
 	/**
+	 * Publishes all plugins into a new folder, which replaces the published plugins folder only once it is
+	 * complete. Page requests are thus answered from either the old or the new plugins meanwhile.
+	 *
 	 * @return void
 	 */
 	private function publishPlugins(): void
 	{
-		$publicPluginsFolder = $this->fileService->getPublicFolder(PicoService::DIR_PLUGINS);
-		$publicPluginsFolder->truncate();
+		$oldSystemPlugins = $this->pluginsService->getSystemPlugins();
+		$oldCustomPlugins = $this->pluginsService->getCustomPlugins();
 
-		$this->configService->deleteAppValue(ConfigService::PLUGINS_ETAG);
+		$this->pluginsService->startPublishing();
 
-		$this->publishSystemPlugins();
-		$this->publishCustomPlugins();
+		try {
+			$this->publishSystemPlugins();
+			$this->publishCustomPlugins($oldCustomPlugins);
+			$this->pluginsService->finishPublishing();
+		} catch (\Throwable $e) {
+			$this->pluginsService->abortPublishing();
+			throw $e;
+		}
+
+		$oldSystemPlugins = array_keys($oldSystemPlugins);
+		$newSystemPlugins = array_keys($this->pluginsService->getSystemPlugins());
+		$this->logChanges('Pico CMS system plugin', $newSystemPlugins, $oldSystemPlugins, true);
+
+		$oldCustomPlugins = array_keys($oldCustomPlugins);
+		$newCustomPlugins = array_keys($this->pluginsService->getCustomPlugins());
+		$this->logChanges('Pico CMS custom plugin', $newCustomPlugins, $oldCustomPlugins);
 	}
 
 	/**
@@ -334,30 +356,22 @@ class AppDataRepairStep implements IRepairStep
 	{
 		$systemPluginsFolder = $this->fileService->getSystemFolder(PicoService::DIR_PLUGINS);
 
-		$oldSystemPlugins = $this->pluginsService->getSystemPlugins();
-		$this->configService->deleteAppValue(ConfigService::SYSTEM_PLUGINS);
-
 		foreach ($systemPluginsFolder as $pluginFolder) {
 			$pluginName = $pluginFolder->getName();
 			if ($pluginFolder->isFolder()) {
 				$this->pluginsService->publishSystemPlugin($pluginName);
 			}
 		}
-
-		$oldSystemPlugins = array_keys($oldSystemPlugins);
-		$newSystemPlugins = array_keys($this->pluginsService->getSystemPlugins());
-		$this->logChanges('Pico CMS system plugin', $newSystemPlugins, $oldSystemPlugins, true);
 	}
 
 	/**
+	 * @param array[] $oldCustomPlugins
+	 *
 	 * @return void
 	 */
-	private function publishCustomPlugins(): void
+	private function publishCustomPlugins(array $oldCustomPlugins): void
 	{
 		$appDataPluginsFolder = $this->fileService->getAppDataFolder(PicoService::DIR_PLUGINS);
-
-		$oldCustomPlugins = $this->pluginsService->getCustomPlugins();
-		$this->configService->deleteAppValue(ConfigService::CUSTOM_PLUGINS);
 
 		$systemPlugins = $this->pluginsService->getSystemPlugins();
 		foreach ($appDataPluginsFolder as $pluginFolder) {
@@ -368,9 +382,5 @@ class AppDataRepairStep implements IRepairStep
 				}
 			}
 		}
-
-		$oldCustomPlugins = array_keys($oldCustomPlugins);
-		$newCustomPlugins = array_keys($this->pluginsService->getCustomPlugins());
-		$this->logChanges('Pico CMS custom plugin', $newCustomPlugins, $oldCustomPlugins);
 	}
 }
