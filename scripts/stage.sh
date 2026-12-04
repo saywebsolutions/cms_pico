@@ -14,13 +14,20 @@ occ() { docker exec -u www-data "$name" php occ "$@"; }
 
 case "${1:-}" in
 down)
-    docker rm -f "$name" >/dev/null
+    docker rm -fv "$name" >/dev/null # -v: its data volume too, about 1 GB
     ;;
 up)
     cd "$(dirname "$0")/.."
     docker run -d --name "$name" -p 8099:80 -e SQLITE_DATABASE=nc -e NEXTCLOUD_ADMIN_USER=admin \
         -e NEXTCLOUD_ADMIN_PASSWORD="$password" -e NEXTCLOUD_TRUSTED_DOMAINS=localhost nextcloud:33-apache >/dev/null
-    until occ status 2>/dev/null | grep -q 'installed: true'; do sleep 5; done
+    until occ status 2>/dev/null | grep -q 'installed: true'; do
+        if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+            docker logs --tail 5 "$name" >&2
+            echo "Nextcloud did not start; remove it with: $0 down" >&2
+            exit 1
+        fi
+        sleep 5
+    done
     sleep 25 # the image finishes its own setup after the install
     occ maintenance:mode --off >/dev/null
 

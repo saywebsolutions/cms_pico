@@ -141,6 +141,7 @@ What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are 
 - **2026-12-04** — saywebsolutions.com: the web server compresses `search.json` and the feed (Apache `AddOutputFilterByType DEFLATE application/json application/atom+xml` in the site's virtual host); a search downloads 140 KB instead of 408 KB
 - **2026-12-04** — The stale-issue workflow inherited from upstream is removed; it closed quiet issues and pull requests on this fork
 - **2026-12-04** — CI: GitHub Actions runs the dependency check, lint and unit tests on every push to `master` and every pull request (`.github/workflows/checks.yml`), replacing the upstream workflow for Nextcloud 26 and 27 that no longer applied
+- **2026-12-04** — Staging script fixes: `down` also removes the container's data volume (each run left about 1 GB behind), and `up` stops with the container's last log lines when Nextcloud fails to start instead of waiting forever
 - **2026-12-04** — Staging script: `scripts/stage.sh up [ssh-host:content-dir]` tries the working tree on a throwaway Nextcloud in Docker at `http://localhost:8099`, optionally with a website's content copied in; `scripts/stage.sh down` removes it
 - **2026-12-04** — The deploy script ships the last commit, not the working tree, so uncommitted changes never go live
 - **2026-12-04** — Deploy script: `scripts/deploy.sh <ssh-host> [site-url]` replaces the manual rsync steps (backup, copy, repair, cache flush, and a before/after count of sitemap and feed entries)
