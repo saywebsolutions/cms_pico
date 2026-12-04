@@ -12,4 +12,7 @@
         {% endif %}
     {% endfor %}
     </section>
+    {%~ if config.comments_url and pages("blog")|filter(p => p.meta.tags and p.meta.tags|filter(t => t|lower == tag)|length > 0 and p.meta.comments is not same as(false))|length > 0 %}
+    {% include "partials/comment-counts.twig" %}
+    {%- endif %}
 {% endblock %}

@@ -33,7 +33,7 @@ class DefaultThemeTest extends TestCase
 	private const THEME_DIR = __DIR__ . '/../../../appdata/themes/default/';
 
 	/** Verbatim copies of the templates as they were before the language support. */
-	private const TEMPLATES = ['base', 'index', 'search', 'blog-index', 'blog-tags', 'blog-tag', 'partials/nav', 'partials/post-item', 'partials/post-nav'];
+	private const TEMPLATES = ['base', 'index', 'search', 'blog-index', 'blog-tags', 'blog-tag', 'partials/nav', 'partials/post-item', 'partials/post-nav', 'partials/comment-counts'];
 
 	/**
 	 * Renders a real template of the default theme.
@@ -1680,5 +1680,172 @@ class DefaultThemeTest extends TestCase
 		foreach ($blocks[1] as $body) {
 			$this->assertSame([], $this->literalColours($body));
 		}
+	}
+
+	/** Three tagged posts as Pico hands them to the lists; post 1 has an excerpt. */
+	private static function listedPosts(array $extra = []): array
+	{
+		$pages = [];
+		for ($i = 1; $i <= 3; $i++) {
+			$pages['blog/post-' . $i] = self::postPage('blog/post-' . $i, 'Post ' . $i, $i, ['a'], ['date_formatted' => 'd' . $i] + ($extra[$i] ?? []));
+		}
+		$pages['blog/post-1']['description'] = 'About';
+		return $pages;
+	}
+
+	private const COMMENTS_CONFIG = ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example', 'nextcloud_site' => 'web'];
+
+	/** @return array<string, array{string, array}> the list pages: the blog index (both pages) and a tag page */
+	public static function postListProvider(): array
+	{
+		return [
+			'blog index page 1' => ['blog-index', ['meta' => ['title' => 'Blog'], 'blog_page' => 1, 'blog_posts_per_page' => 2]],
+			'blog index page 2' => ['blog-index', ['meta' => ['title' => 'Blog'], 'blog_page' => 2, 'blog_posts_per_page' => 2]],
+			'tag page' => ['blog-tag', ['meta' => ['title' => 'a', 'tag' => 'a']]],
+		];
+	}
+
+	/** @return string[] the comment-count scripts of a page */
+	private function commentCountScripts(string $html): array
+	{
+		preg_match_all('#<script[^>]*>(?:(?!</script>).)*api/v1/counts(?:(?!</script>).)*</script>#s', $html, $match);
+		return $match[0];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('postListProvider')]
+	public function testListedPostsCarryTheirThreadAndThePageHasOneCountScript(string $template, array $variables): void
+	{
+		$html = $this->render($template, $variables + ['config' => self::COMMENTS_CONFIG], self::listedPosts());
+
+		preg_match_all('#<article class="post">\s*<h2><a href="([^"]*)">#', $html, $links);
+		preg_match_all('#<p class="date" data-comments-thread="([^"]*)"><time#', $html, $threads);
+		$this->assertNotEmpty($links[1]);
+		$decoded = array_map(fn ($v) => html_entity_decode($v, ENT_QUOTES | ENT_HTML5), $threads[1]);
+		$this->assertSame($links[1], $decoded, 'every listed post carries its page.url');
+
+		$scripts = $this->commentCountScripts($html);
+		$this->assertCount(1, $scripts);
+		$script = $scripts[0];
+		$this->assertStringStartsWith('<script nonce="n0nce">', $script);
+		$this->assertSame(3, substr_count($html, '<script'), 'the two theme scripts and the count script');
+		$this->assertSame(1, substr_count($script, 'fetch('), 'one request for the whole list');
+		$this->assertStringContainsString('var endpoint = "https://c.example/api/v1/counts?site=web";', $script);
+		$this->assertStringContainsString("method: 'POST'", $script);
+		$this->assertStringContainsString('body: JSON.stringify(urls)', $script);
+		$this->assertStringNotContainsString(' src=', $script);
+		$this->assertStringNotContainsString('innerHTML', $script);
+		$this->assertStringContainsString(".catch(function () {})", $script);
+		preg_match_all('#https?://[^"\'\s]+#', $script, $urls);
+		$this->assertSame(['https://c.example/api/v1/counts?site=web'], array_values(array_unique($urls[0])), 'no request anywhere but comments_url');
+		$this->assertStringContainsString("'#comments'", $script);
+	}
+
+	public function testThreadInTheListIsTheThreadThePostPageGivesRemark42(): void
+	{
+		$pages = self::listedPosts();
+		$list = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'config' => self::COMMENTS_CONFIG], $pages);
+		$post = $this->renderPost('blog/post-2', $pages);
+
+		// the post page: its own address, origin + path
+		$this->assertStringContainsString('url: window.location.origin + window.location.pathname,', $post);
+		// the list: the post's page.url (the address the post page is opened at) ...
+		$this->assertSame(1, preg_match('#<a href="/blog/post-2">Post 2</a></h2>\s*<p class="date" data-comments-thread="([^"]*)">#', $list, $match));
+		$this->assertSame($pages['blog/post-2']['url'], html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5));
+		// ... resolved against the list's address and cut down to origin + path in the same way
+		$script = $this->commentCountScripts($list)[0];
+		$this->assertStringContainsString("var u = new URL(href, location.href);", $script);
+		$this->assertStringContainsString('var thread = u.origin + u.pathname;', $script);
+		$this->assertStringContainsString("link.href = item.getAttribute('data-comments-thread') + '#comments';", $script);
+	}
+
+	public function testListsWithoutCommentsUrlAreUnchanged(): void
+	{
+		$pages = self::listedPosts();
+		$index = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'blog_page' => 2, 'blog_posts_per_page' => 2, 'config' => ['csp_nonce' => 'n0nce']], $pages);
+		$tag = $this->render('blog-tag', ['meta' => ['title' => 'a', 'tag' => 'a'], 'config' => ['csp_nonce' => 'n0nce']], $pages);
+
+		$this->assertStringContainsString("<main>\n"
+			. "                    <h1>Blog</h1>\n"
+			. "    <section class=\"blog-posts\">\n"
+			. "            <article class=\"post\">\n"
+			. "    <h2><a href=\"/blog/post-1\">Post 1</a></h2>    <p class=\"date\"><time datetime=\"2026-01-02\">d1</time></p>\n"
+			. "        <p class=\"excerpt\">About</p>\n"
+			. "    </article>\n"
+			. "        </section>\n"
+			. "\n"
+			. "    <nav class=\"pagination\" aria-label=\"Blog&#x20;pages\">\n"
+			. "        <a class=\"pagination-newer\" href=\"/blog\" rel=\"prev\">Newer posts</a>\n"
+			. "        <span class=\"pagination-position\">Page 2 of 2</span>\n"
+			. "    </nav>\n"
+			. "    </main>", $index);
+		$this->assertStringContainsString("<main>\n"
+			. "                    <h1>a</h1>\n"
+			. "    <p class=\"tag-page-nav\"><a href=\"/blog/tags\">All tags</a></p>\n"
+			. "\n"
+			. "    <section class=\"blog-posts\">\n"
+			. "                        <article class=\"post\">\n"
+			. "    <h2><a href=\"/blog/post-3\">Post 3</a></h2>    <p class=\"date\"><time datetime=\"2026-01-04\">d3</time></p>\n"
+			. "    </article>\n"
+			. "                            <article class=\"post\">\n"
+			. "    <h2><a href=\"/blog/post-2\">Post 2</a></h2>    <p class=\"date\"><time datetime=\"2026-01-03\">d2</time></p>\n"
+			. "    </article>\n"
+			. "                            <article class=\"post\">\n"
+			. "    <h2><a href=\"/blog/post-1\">Post 1</a></h2>    <p class=\"date\"><time datetime=\"2026-01-02\">d1</time></p>\n"
+			. "        <p class=\"excerpt\">About</p>\n"
+			. "    </article>\n"
+			. "                </section>\n"
+			. "    </main>", $tag);
+		foreach ([$index, $tag] as $html) {
+			$this->assertStringNotContainsString('data-comments-thread', $html);
+			$this->assertSame([], $this->commentCountScripts($html));
+			$this->assertSame(2, substr_count($html, '<script'));
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('postListProvider')]
+	public function testPostWithoutCommentsCarriesNoThread(string $template, array $variables): void
+	{
+		$pages = self::listedPosts([2 => ['meta' => ['comments' => false]]]);
+		$html = $this->render($template, $variables + ['config' => self::COMMENTS_CONFIG], $pages);
+
+		$this->assertSame(0, preg_match('#href="/blog/post-2">Post 2</a></h2>\s*<p class="date" data-#', $html));
+		$this->assertStringNotContainsString('data-comments-thread="&#x2F;blog&#x2F;post-2"', $html);
+		$this->assertSame(substr_count($html, 'data-comments-thread=') > 0 ? 1 : 0, count($this->commentCountScripts($html)));
+
+		// no post allows comments: no script at all
+		$none = self::listedPosts(array_fill(1, 3, ['meta' => ['comments' => false]]));
+		$html = $this->render($template, $variables + ['config' => self::COMMENTS_CONFIG], $none);
+		$this->assertStringNotContainsString('data-comments-thread', $html);
+		$this->assertSame([], $this->commentCountScripts($html));
+		$this->assertSame(2, substr_count($html, '<script'));
+	}
+
+	public static function commentCountTextsProvider(): array
+	{
+		return [
+			'en' => ['blog/index', '{"one":"1 comment","other":"%d comments"}'],
+			'fr' => ['fr/blog/index', '{"one":"1 commentaire","other":"%d commentaires"}'],
+			'es' => ['es/blog/index', '{"one":"1 comentario","other":"%d comentarios"}'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('commentCountTextsProvider')]
+	public function testCountTextsComeFromTheThemeLanguage(string $id, string $texts): void
+	{
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'current_page' => ['id' => $id], 'config' => self::COMMENTS_CONFIG], self::listedPosts());
+
+		$script = $this->commentCountScripts($html)[0];
+		$this->assertStringContainsString('var texts = ' . $texts . ';', $script);
+		$this->assertStringContainsString("count === 1 ? texts.one : texts.other.replace('%d', String(count))", $script);
+		$this->assertStringContainsString('!(count >= 1)', $script);
+	}
+
+	public function testCountScriptValuesAreJsonEncoded(): void
+	{
+		$config = ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example/"</script>', 'nextcloud_site' => 'w&b'];
+		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'config' => $config], self::listedPosts());
+
+		$this->assertStringNotContainsString('"</script>', $html);
+		$this->assertStringContainsString('var endpoint = "https://c.example/\u0022\u003C/script\u003E/api/v1/counts?site=w%26b";', $html);
 	}
 }

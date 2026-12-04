@@ -7,13 +7,17 @@
     {%- set posts = pages("blog")|sort_by("time")|reverse|filter(p => p.meta.date) -%}
     {%- set per_page = blog_posts_per_page|default(20) -%}
     {%- set page_number = blog_page|default(1) -%}
-    {%- set page_count = (posts|length / per_page)|round(0, 'ceil') %}
+    {%- set page_count = (posts|length / per_page)|round(0, 'ceil') -%}
+    {%- set page_posts = posts|slice((page_number - 1) * per_page, per_page) %}
 
     <section class="blog-posts">
-    {% for page in posts|slice((page_number - 1) * per_page, per_page) %}
+    {% for page in page_posts %}
         {% include "partials/post-item.twig" %}
     {% endfor %}
     </section>
+    {%~ if config.comments_url and page_posts|filter(p => p.meta.comments is not same as(false))|length > 0 %}
+    {% include "partials/comment-counts.twig" %}
+    {%- endif %}
     {%~ if page_count > 1 %}
 
     <nav class="pagination" aria-label="{{ lang_texts.pagination|e('html_attr') }}">

@@ -108,7 +108,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 - [x] **Logo** — put `logo.png` in the website's `assets/` folder (next to `favicon.png`); the default theme shows it at the start of the header, linked to the home page in place of the site title (which becomes its `alt` text), at most 48px high (so a 96px-high file is sharp on dense screens). One PNG for light and dark schemes; no SVG, and other names or subfolders don't count
 - [x] **Post navigation** — previous/next links and related posts by shared tag
 - [ ] **Responsive images** — sensible defaults for image sizing, lazy loading
-- [ ] **Comment counts** — show Remark42 comment counts on the blog index
+- [x] **Comment counts** — with `comments_url` set, the default theme's blog index (all pages) and tag pages show "1 comment" / "5 comments" in the date line of a post that has comments, linked to its `#comments`. The visitor's browser asks Remark42 once for the whole list (same thread URL as the post page); the server makes no request, so the page cache is unaffected. Posts with `comments: false` or no comments show nothing
 - [ ] **Search improvements** — pre-built lunr index instead of client-side build on every page load
 - [ ] **Code highlighting** — syntax highlighting for fenced code blocks
 
@@ -130,6 +130,7 @@ This fork serves two goals: a polished personal blogging platform on Nextcloud f
 
 What changed on this fork since `2.0.0-beta.1`, newest first. Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **2026-12-04** — Comment counts in lists of posts: the blog index and tag pages show how many comments a post has, linked to them, asked from Remark42 by the visitor's browser in one request; without `comments_url` the lists are unchanged
 - **2026-12-03** — saywebsolutions.com: the "Comments Are Live" page moved from `/comments` to the blog post `/blog/comments-are-live`. Its old address could never be opened, because the comment engine answers at `/comments`; the sitemap no longer lists that dead address
 - **2026-12-03** — Blog index in pages of 20 posts: `blog` shows the newest, `blog/page/2` and on the older ones, linked with "Newer posts" and "Older posts"; a page that doesn't exist answers `404`
 - **2026-12-03** — Dates are shown without the time (`2021-02-05`, was `2021-02-05 00:00 PST`): `date_format` in `appdata/config/config.yml` is now `%Y-%m-%d`
