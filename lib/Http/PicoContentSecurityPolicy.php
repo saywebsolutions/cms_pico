@@ -24,7 +24,6 @@ declare(strict_types=1);
 
 namespace OCA\CMSPico\Http;
 
-use OC\Security\CSP\ContentSecurityPolicyNonceManager;
 use OCA\CMSPico\Service\ConfigService;
 use OCP\AppFramework\Http\EmptyContentSecurityPolicy;
 use OCP\Server;
@@ -33,7 +32,8 @@ class PicoContentSecurityPolicy extends EmptyContentSecurityPolicy
 {
 	public function __construct()
 	{
-		$this->useJsNonce(Server::get(ContentSecurityPolicyNonceManager::class)->getNonce());
+		// no nonce: pages carry no inline code (the default theme loads all of it from files), so a page is
+		// the same for every request and a cache in front of Nextcloud can keep it
 
 		// when the comments service lives on another origin (e.g. websites served
 		// through a custom domain), its embed script, iframe and XHR calls are no
@@ -62,7 +62,7 @@ class PicoContentSecurityPolicy extends EmptyContentSecurityPolicy
 	}
 
 	/** @var bool Whether inline JS snippets are allowed */
-	protected $inlineScriptAllowed = true;
+	protected $inlineScriptAllowed = false;
 
 	/** @var bool Whether eval in JS scripts is allowed */
 	protected $evalScriptAllowed = false;

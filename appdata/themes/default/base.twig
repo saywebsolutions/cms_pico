@@ -77,14 +77,7 @@
         {%- set ld = ld|merge({inLanguage: lang}) -%}
     <script type="application/ld+json">{{ ld|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT') b-or constant('JSON_UNESCAPED_SLASHES'))|raw }}</script>
     {% endif %}
-    <script nonce="{{ config.csp_nonce }}">
-        try {
-            const theme = localStorage.getItem('theme');
-            if (theme === 'light' || theme === 'dark') {
-                document.documentElement.setAttribute('data-theme', theme);
-            }
-        } catch (e) {}
-    </script>
+    <script src="{{ theme_url }}/theme-init.js"></script>
     <link rel="stylesheet" href="{{ theme_url }}/style.css">
     {% block head %}{% endblock %}
 </head>
@@ -120,27 +113,7 @@
 
     <footer>
     </footer>
-    <script nonce="{{ config.csp_nonce }}">
-        (function () {
-            var root = document.documentElement;
-            var button = document.getElementById('theme-toggle');
-            function shown() {
-                return root.getAttribute('data-theme')
-                    || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-            }
-            button.addEventListener('click', function () {
-                var scheme = shown() === 'dark' ? 'light' : 'dark';
-                root.setAttribute('data-theme', scheme);
-                try {
-                    localStorage.setItem('theme', scheme);
-                } catch (e) {}
-                if (window.REMARK42) {
-                    window.REMARK42.changeTheme(scheme);
-                }
-            });
-            button.hidden = false;
-        })();
-    </script>
+    <script defer src="{{ theme_url }}/theme-toggle.js"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

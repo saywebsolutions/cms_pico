@@ -1,12 +1,5 @@
 {% extends "base.twig" %}
 
-{% block head %}
-    <style nonce="{{ config.csp_nonce }}">
-        mark { background: var(--color-mark-bg); color: var(--color-mark-text); padding: 0 2px; }
-        #search-input { width: 100%; padding: 0.5rem; font-size: 1rem; margin-bottom: 1.5rem; background: var(--color-input-bg); color: var(--color-input-text); }
-    </style>
-{% endblock %}
-
 {% block content %}
     <h1>{{ lang_texts.search_heading }}</h1>
 
@@ -20,5 +13,5 @@
 {% endblock %}
 
 {% block scripts %}
-    <script defer nonce="{{ config.csp_nonce }}" src="{{ theme_url }}/search.js"></script>
+    <script defer src="{{ theme_url }}/search.js"></script>
 {% endblock %}

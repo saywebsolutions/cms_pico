@@ -22,7 +22,6 @@ declare(strict_types=1);
 
 namespace OCA\CMSPico\Service;
 
-use OC\Security\CSP\ContentSecurityPolicyNonceManager;
 use OCA\CMSPico\Model\WebsiteCore;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\ICache;
@@ -38,10 +37,11 @@ use OCP\IRequest;
  * flush, change the `page_cache_salt` app setting - it is part of every key,
  * so any new value invalidates all cached pages at once.
  *
- * Rendered pages embed the per-request CSP nonce; the nonce used at render
- * time is stored with the entry and replaced with the current request's
- * nonce on every hit, so cached responses keep a valid, request-specific
- * CSP.
+ * Rendered pages carry nothing that differs per request (the default theme
+ * has no inline code that needs a CSP nonce), so a hit returns the stored
+ * body unchanged: the same page is byte for byte the same for every
+ * anonymous visitor, and a cache in front of Nextcloud can keep it (see
+ * HttpCacheService). Whether it may is stored with the entry.
  *
  * A page rendered while a page of the website is scheduled for later expires when that page gets
  * published, so lists show it and its address stops answering 404 right away.
@@ -58,7 +58,6 @@ class PageCacheService
 	private IRequest $request;
 	private ConfigService $configService;
 	private WebsitesService $websitesService;
-	private ContentSecurityPolicyNonceManager $nonceManager;
 	private ?ITimeFactory $timeFactory;
 
 	/**
@@ -75,14 +74,12 @@ class PageCacheService
 		IRequest $request,
 		ConfigService $configService,
 		WebsitesService $websitesService,
-		ContentSecurityPolicyNonceManager $nonceManager,
 		?ITimeFactory $timeFactory = null
 	) {
 		$this->cache = $cacheFactory->createDistributed('cms_pico.pages');
 		$this->request = $request;
 		$this->configService = $configService;
 		$this->websitesService = $websitesService;
-		$this->nonceManager = $nonceManager;
 		$this->timeFactory = $timeFactory;
 	}
 
@@ -105,9 +102,10 @@ class PageCacheService
 	 * @param bool        $proxyRequest
 	 *
 	 * Entries stored before content types were cached are returned as HTML. Entries past their
-	 * expiry time (see set()) are misses.
+	 * expiry time (see set()) are misses. Entries stored without the HTTP cacheability are not
+	 * HTTP-cacheable.
 	 *
-	 * @return array{html: string, notFound: bool, contentType: string}|null
+	 * @return array{html: string, notFound: bool, contentType: string, httpCacheable: bool, expires: int|null}|null
 	 */
 	public function get(string $site, string $page, ?string $viewer, bool $proxyRequest): ?array
 	{
@@ -118,7 +116,11 @@ class PageCacheService
 		}
 
 		$data = $this->cache->get($key);
-		if (!is_array($data) || !isset($data['html'], $data['nonce'], $data['notFound'])) {
+		if (!is_array($data) || !isset($data['html'], $data['notFound']) || !is_string($data['html'])) {
+			return null;
+		}
+		if (array_key_exists('nonce', $data)) {
+			// stored by an older version, with inline code that needed the nonce of its request
 			return null;
 		}
 		if (isset($data['expires']) && is_int($data['expires']) && ($this->getTime() >= $data['expires'])) {
@@ -126,11 +128,13 @@ class PageCacheService
 		}
 
 		return [
-			'html' => str_replace($data['nonce'], $this->nonceManager->getNonce(), $data['html']),
+			'html' => $data['html'],
 			'notFound' => $data['notFound'],
 			'contentType' => (isset($data['contentType']) && is_string($data['contentType']))
 				? $data['contentType']
 				: self::DEFAULT_CONTENT_TYPE,
+			'httpCacheable' => ($data['httpCacheable'] ?? false) === true,
+			'expires' => (isset($data['expires']) && is_int($data['expires'])) ? $data['expires'] : null,
 		];
 	}
 
@@ -148,6 +152,8 @@ class PageCacheService
 	 * @param string      $contentType
 	 * @param int|null    $expiresAt   time the entry must not be served from anymore (the next time a
 	 *                                 scheduled page gets published), null for none
+	 * @param bool        $httpCacheable whether a cache in front of Nextcloud may keep the page
+	 *                                   (see PicoPage::isHttpCacheable())
 	 */
 	public function set(
 		string $site,
@@ -157,7 +163,8 @@ class PageCacheService
 		string $html,
 		bool $notFound,
 		string $contentType = self::DEFAULT_CONTENT_TYPE,
-		?int $expiresAt = null
+		?int $expiresAt = null,
+		bool $httpCacheable = false
 	): void {
 		// store under the key the lookup used: if the content changed while the page was
 		// rendered, the entry lands under the old etag's key, where no later lookup goes
@@ -172,10 +179,10 @@ class PageCacheService
 
 		$this->cache->set($key, [
 			'html' => $html,
-			'nonce' => $this->nonceManager->getNonce(),
 			'notFound' => $notFound,
 			'contentType' => $contentType,
 			'expires' => $expiresAt,
+			'httpCacheable' => $httpCacheable,
 		], ($expiresAt !== null) ? max(1, min(self::CACHE_TTL, $expiresAt - $this->getTime())) : self::CACHE_TTL);
 	}
 

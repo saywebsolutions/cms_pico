@@ -130,6 +130,37 @@ class PicoPage
 		return null;
 	}
 
+	/**
+	 * Returns whether a shared cache in front of Nextcloud (or a browser) may keep this page for a while: only
+	 * a page of a public website seen by an anonymous visitor, that was found, has no access rule and is not a
+	 * draft or scheduled page previewed by its owner.
+	 *
+	 * @return bool
+	 */
+	public function isHttpCacheable(): bool
+	{
+		if ($this->websiteRequest->getViewer() !== null) {
+			return false;
+		}
+		if ($this->websiteRequest->getWebsite()->getType() !== WebsiteCore::TYPE_PUBLIC) {
+			return false;
+		}
+		if ($this->is404Content()) {
+			return false;
+		}
+
+		$meta = $this->getMeta();
+		if (!empty($meta['access'])) {
+			return false;
+		}
+
+		if ($this->pico instanceof \OCA\CMSPico\Pico) {
+			return ($this->pico->getPageStatus() === null);
+		}
+
+		return true;
+	}
+
 	public function render(): string
 	{
 		return $this->output;

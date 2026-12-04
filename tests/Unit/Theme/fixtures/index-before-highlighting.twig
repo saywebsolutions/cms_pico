@@ -32,18 +32,9 @@
     {% if config.comments_url and meta.comments is not same as(false) %}
     <section id="comments">
         <h2>{{ lang_texts.comments }}</h2>
-        <div id="remark42"></div>
-        <script nonce="{{ config.csp_nonce }}">
-            var remark_config = {
-                host: '{{ config.comments_url }}',
-                site_id: '{{ config.nextcloud_site }}',
-                url: window.location.origin + window.location.pathname,
-                theme: document.documentElement.getAttribute('data-theme')
-                    || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-                locale: 'sv-SE'
-            };
-        </script>
-        <script defer nonce="{{ config.csp_nonce }}" src="{{ config.comments_url }}/web/embed.js"></script>
+        <div id="remark42" data-host="{{ config.comments_url|e('html_attr') }}" data-site-id="{{ config.nextcloud_site|e('html_attr') }}"></div>
+        <script defer src="{{ theme_url }}/comments.js"></script>
+        <script defer src="{{ config.comments_url }}/web/embed.js"></script>
     </section>
     {% endif %}
 {% endblock %}

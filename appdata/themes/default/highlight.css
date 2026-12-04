@@ -1,0 +1,21 @@
+/* Token colours of the code highlighting (code-highlight.js); loaded only by pages with a code block. */
+:root {
+    --hl-keyword: light-dark(#c4162a, #ff7b72);
+    --hl-string: light-dark(#0a3069, #a5d6ff);
+    --hl-comment: light-dark(#5c6370, #9aa3ad);
+    --hl-number: light-dark(#0550ae, #79c0ff);
+    --hl-title: light-dark(#7c3aed, #d2a8ff);
+    --hl-attr: light-dark(#7a4b00, #e3b341);
+    --hl-builtin: light-dark(#953800, #ffa657);
+    --hl-meta: light-dark(#116329, #7ee787);
+}
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag { color: var(--hl-keyword); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-char.escape_ { color: var(--hl-string); }
+.hljs-comment, .hljs-quote { color: var(--hl-comment); }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: var(--hl-number); }
+.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--hl-title); }
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-params { color: var(--hl-attr); }
+.hljs-built_in, .hljs-type, .hljs-variable.language_ { color: var(--hl-builtin); }
+.hljs-meta, .hljs-deletion, .hljs-selector-pseudo, .hljs-selector-attr, .hljs-link { color: var(--hl-meta); }
+.hljs-meta .hljs-keyword { color: var(--hl-keyword); }
+.hljs-meta .hljs-string { color: var(--hl-string); }

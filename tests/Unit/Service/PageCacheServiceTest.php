@@ -22,7 +22,6 @@ declare(strict_types=1);
 
 namespace OCA\CMSPico\Tests\Unit\Service;
 
-use OC\Security\CSP\ContentSecurityPolicyNonceManager;
 use OCA\CMSPico\Files\StorageFolder;
 use OCA\CMSPico\Model\Website;
 use OCA\CMSPico\Model\WebsiteCore;
@@ -50,9 +49,6 @@ class PageCacheServiceTest extends TestCase
 
 	/** @var WebsitesService|MockObject */
 	private $websitesService;
-
-	/** @var ContentSecurityPolicyNonceManager|MockObject */
-	private $nonceManager;
 
 	/** @var string */
 	private $websiteEtag = 'etag-1';
@@ -102,9 +98,6 @@ class PageCacheServiceTest extends TestCase
 
 		$this->websitesService = $this->createMock(WebsitesService::class);
 		$this->websitesService->method('getWebsiteFromSite')->willReturn($website);
-
-		$this->nonceManager = $this->createMock(ContentSecurityPolicyNonceManager::class);
-		$this->nonceManager->method('getNonce')->willReturn('test-nonce');
 	}
 
 	private function createPageCacheService(): PageCacheService
@@ -131,7 +124,6 @@ class PageCacheServiceTest extends TestCase
 			$this->request,
 			$this->configService,
 			$this->websitesService,
-			$this->nonceManager,
 			$timeFactory
 		);
 	}
@@ -145,23 +137,71 @@ class PageCacheServiceTest extends TestCase
 		$service->set('test_site', 'some/page', null, false, '<html>content</html>', false);
 
 		$this->assertSame(
-			['html' => '<html>content</html>', 'notFound' => false, 'contentType' => 'text/html; charset=utf-8'],
+			[
+				'html' => '<html>content</html>',
+				'notFound' => false,
+				'contentType' => 'text/html; charset=utf-8',
+				'httpCacheable' => false,
+				'expires' => null,
+			],
 			$service->get('test_site', 'some/page', null, false)
 		);
 	}
 
-	public function testNonceIsSubstitutedOnHit(): void
+	public function testHitReturnsTheStoredBodyUnchanged(): void
 	{
-		$nonceManager = $this->createMock(ContentSecurityPolicyNonceManager::class);
-		$nonceManager->method('getNonce')->willReturnOnConsecutiveCalls('nonce-render', 'nonce-hit');
-		$this->nonceManager = $nonceManager;
-
+		// ticket #43: no nonce is stored or swapped in, so every anonymous request gets the same bytes
+		$html = '<script src="/t/theme-init.js"></script><script nonce="abc">x</script>' . "\n<p>\u{e9} &amp;</p>";
 		$service = $this->createPageCacheService();
 
-		$service->set('test_site', '', null, false, '<script nonce="nonce-render">x</script>', false);
-		$cached = $service->get('test_site', '', null, false);
+		$service->set('test_site', '', null, false, $html, false);
+		foreach ($this->cacheData as $data) {
+			$this->assertArrayNotHasKey('nonce', $data);
+		}
 
-		$this->assertSame('<script nonce="nonce-hit">x</script>', $cached['html']);
+		$first = $this->createPageCacheService()->get('test_site', '', null, false);
+		$second = $this->createPageCacheService()->get('test_site', '', null, false);
+		$this->assertSame($html, $first['html']);
+		$this->assertSame($first['html'], $second['html']);
+	}
+
+	public function testEntryWithANonceFromAnOlderVersionIsAMiss(): void
+	{
+		$service = $this->createPageCacheService();
+		$service->set('test_site', '', null, false, '<script nonce="old">x</script>', false);
+		foreach ($this->cacheData as $key => $data) {
+			$this->cacheData[$key] = $data + [ 'nonce' => 'old' ];
+		}
+
+		$this->assertNull($service->get('test_site', '', null, false));
+	}
+
+	public function testHttpCacheabilityIsStoredWithTheEntry(): void
+	{
+		$service = $this->createPageCacheService();
+		$publishTime = $this->now + 600;
+
+		$service->set('test_site', 'a', null, false, '<html>a</html>', false, 'text/html; charset=utf-8', null, true);
+		$service->set('test_site', 'b', null, false, '<html>b</html>', false, 'text/html; charset=utf-8', $publishTime);
+		$service->set('test_site', 'c', null, false, '<html>c</html>', false, 'text/html; charset=utf-8', $publishTime, true);
+
+		$this->assertTrue($service->get('test_site', 'a', null, false)['httpCacheable']);
+		$this->assertNull($service->get('test_site', 'a', null, false)['expires']);
+		$this->assertFalse($service->get('test_site', 'b', null, false)['httpCacheable']);
+		$this->assertTrue($service->get('test_site', 'c', null, false)['httpCacheable']);
+		$this->assertSame($publishTime, $service->get('test_site', 'c', null, false)['expires']);
+	}
+
+	public function testEntryWithoutHttpCacheabilityIsNotHttpCacheable(): void
+	{
+		$service = $this->createPageCacheService();
+		$service->set('test_site', '', null, false, '<html>x</html>', false, 'text/html; charset=utf-8', null, true);
+		foreach ($this->cacheData as $key => $data) {
+			unset($data['httpCacheable']);
+			$this->cacheData[$key] = $data;
+		}
+
+		$this->assertFalse($service->get('test_site', '', null, false)['httpCacheable']);
 	}
 
 	public function testNotFoundPagesAreCached(): void
@@ -170,10 +210,10 @@ class PageCacheServiceTest extends TestCase
 
 		$service->set('test_site', 'missing', null, false, '<html>404</html>', true);
 
-		$this->assertSame(
-			['html' => '<html>404</html>', 'notFound' => true, 'contentType' => 'text/html; charset=utf-8'],
-			$service->get('test_site', 'missing', null, false)
-		);
+		$cached = $service->get('test_site', 'missing', null, false);
+		$this->assertSame('<html>404</html>', $cached['html']);
+		$this->assertTrue($cached['notFound']);
+		$this->assertFalse($cached['httpCacheable']);
 	}
 
 	public function testLoggedInViewerIsNotCached(): void

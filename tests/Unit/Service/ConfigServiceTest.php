@@ -109,4 +109,25 @@ class ConfigServiceTest extends TestCase
 		$this->assertNull($this->createConfigService('')->getCanonicalDomain('my_site'));
 		$this->assertNull($this->createConfigService('{"example.com": "other_site"}')->getCanonicalDomain('my_site'));
 	}
+
+	public function testHttpCacheMaxAgeDefaultsToSixtySeconds(): void
+	{
+		$config = $this->createMock(IConfig::class);
+		$config->method('getAppValue')->willReturnArgument(2);
+
+		$this->assertSame(60, (new ConfigService($config, new NullLogger()))->getHttpCacheMaxAge());
+	}
+
+	public function testHttpCacheMaxAgeIsZeroUnlessAPlainNumber(): void
+	{
+		$values = [ '0' => 0, '300' => 300, ' 30 ' => 30, '-60' => 0, 'abc' => 0, '1.5' => 0, '' => 0, '1e3' => 0 ];
+		foreach ($values as $value => $expected) {
+			$config = $this->createMock(IConfig::class);
+			$config->method('getAppValue')
+				->with(Application::APP_NAME, ConfigService::HTTP_CACHE_MAX_AGE, '60')
+				->willReturn((string) $value);
+
+			$this->assertSame($expected, (new ConfigService($config, new NullLogger()))->getHttpCacheMaxAge(), (string) $value);
+		}
+	}
 }

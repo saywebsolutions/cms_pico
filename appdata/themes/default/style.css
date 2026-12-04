@@ -430,3 +430,19 @@ main .pagination a {
     font-size: 0.9rem;
     color: var(--color-muted);
 }
+
+/* Search page (search.twig, search.js) */
+#search-input {
+    width: 100%;
+    padding: 0.5rem;
+    font-size: 1rem;
+    margin-bottom: 1.5rem;
+    background: var(--color-input-bg);
+    color: var(--color-input-text);
+}
+
+#search-results mark {
+    background: var(--color-mark-bg);
+    color: var(--color-mark-text);
+    padding: 0 2px;
+}

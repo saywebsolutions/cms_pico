@@ -58,6 +58,9 @@ class DraftsTest extends TestCase
 	/** @var string */
 	private $timezone;
 
+	/** @var WebsiteRequest|null the website request of the last runPico() */
+	private $websiteRequest;
+
 	/** @var string output of the last runPico() */
 	private $output = '';
 
@@ -142,7 +145,7 @@ class DraftsTest extends TestCase
 		rmdir($dir);
 	}
 
-	private function createWebsite(): Website
+	private function createWebsite(int $type = Website::TYPE_PUBLIC): Website
 	{
 		$config = $this->createMock(IConfig::class);
 		$config->method('getAppValue')->willReturnArgument(2);
@@ -160,7 +163,7 @@ class DraftsTest extends TestCase
 			});
 
 		return new Website(
-			['user_id' => self::OWNER, 'name' => 'My Site', 'site' => 'my_site', 'path' => '/my_site/'],
+			['user_id' => self::OWNER, 'name' => 'My Site', 'site' => 'my_site', 'path' => '/my_site/', 'type' => $type],
 			$config,
 			$this->createMock(IUserManager::class),
 			$this->createMock(IGroupManager::class),
@@ -174,7 +177,7 @@ class DraftsTest extends TestCase
 	/**
 	 * Runs Pico with the default theme for a request of the given page by the given viewer at the given time.
 	 */
-	private function runPico(string $page, ?string $viewer = null, ?int $now = null): Pico
+	private function runPico(string $page, ?string $viewer = null, ?int $now = null, array $config = [], int $type = Website::TYPE_PUBLIC): Pico
 	{
 		$rootDir = $this->rootDir;
 
@@ -194,7 +197,8 @@ class DraftsTest extends TestCase
 		);
 
 		$websiteRequest = $this->createMock(WebsiteRequest::class);
-		$websiteRequest->method('getWebsite')->willReturn($this->createWebsite());
+		$websiteRequest->method('getWebsite')->willReturn($this->createWebsite($type));
+		$this->websiteRequest = $websiteRequest;
 		$websiteRequest->method('getPage')->willReturn($page);
 		$websiteRequest->method('getViewer')->willReturn($viewer);
 
@@ -224,7 +228,7 @@ class DraftsTest extends TestCase
 			'assets_dir' => $this->rootDir . '/assets/',
 			'assets_url' => self::SITE_URL . 'assets/',
 			'plugins_url' => self::NEXTCLOUD_BASE . '/plugins/',
-		]);
+		] + $config);
 
 		$this->output = $pico->run();
 		return $pico;
@@ -251,6 +255,9 @@ class DraftsTest extends TestCase
 		$property = new \ReflectionProperty(PicoPage::class, 'pico');
 		$property->setAccessible(true);
 		$property->setValue($picoPage, $pico);
+		$property = new \ReflectionProperty(PicoPage::class, 'websiteRequest');
+		$property->setAccessible(true);
+		$property->setValue($picoPage, $this->websiteRequest);
 		return $picoPage;
 	}
 
@@ -441,5 +448,96 @@ class DraftsTest extends TestCase
 		// drafts are published by an edit, which changes the website's etag; they set no time
 		unlink($this->rootDir . '/content/blog/scheduled.md');
 		$this->assertNull($this->runPico('blog')->getNextPublishTime());
+	}
+
+	/** @var string[] the public pages and documents of the test website */
+	private const PUBLIC_PAGES = [ '', 'blog', 'blog/published', 'blog/tags', 'blog/tags/news', 'blog/search', 'feed', 'sitemap.xml', 'robots.txt', 'search.json' ];
+
+	public function testPublicPagesAreHttpCacheableForVisitors(): void
+	{
+		foreach (self::PUBLIC_PAGES as $page) {
+			$pico = $this->runPico($page);
+			$this->assertTrue($this->wrapPage($pico)->isHttpCacheable(), $page);
+		}
+	}
+
+	public function testPagesOfLoggedInViewersAreNeverHttpCacheable(): void
+	{
+		foreach ([ 'bob', self::OWNER ] as $viewer) {
+			foreach ([ '', 'blog/published', 'sitemap.xml' ] as $page) {
+				$pico = $this->runPico($page, $viewer);
+				$this->assertFalse($this->wrapPage($pico)->isHttpCacheable(), $viewer . ' ' . $page);
+			}
+		}
+	}
+
+	public function testDraftAndScheduledPagesAreNeverHttpCacheable(): void
+	{
+		foreach ([ 'draft', 'scheduled' ] as $post) {
+			// the owner's preview
+			$pico = $this->runPico('blog/' . $post, self::OWNER);
+			$this->assertNotNull($pico->getPageStatus());
+			$this->assertFalse($this->wrapPage($pico)->isHttpCacheable(), $post);
+
+			// a visitor's 404
+			$pico = $this->runPico('blog/' . $post);
+			$this->assertTrue($pico->is404Content());
+			$this->assertFalse($this->wrapPage($pico)->isHttpCacheable(), $post);
+		}
+
+		$this->assertFalse($this->wrapPage($this->runPico('blog/missing'))->isHttpCacheable());
+	}
+
+	public function testPagesOfAPrivateWebsiteAreNeverHttpCacheable(): void
+	{
+		foreach ([ '', 'blog/published', 'feed' ] as $page) {
+			$pico = $this->runPico($page, null, null, [], Website::TYPE_PRIVATE);
+			$this->assertFalse($this->wrapPage($pico)->isHttpCacheable(), $page);
+		}
+	}
+
+	public function testPageWithAnAccessRuleIsNeverHttpCacheable(): void
+	{
+		foreach ([ 'public', 'private', 'friends' ] as $access) {
+			$this->writeFile('content/members.md', "---\nTitle: Members\naccess: " . $access . "\n---\nMembers only\n");
+			$pico = $this->runPico('members');
+			$this->assertFalse($this->wrapPage($pico)->isHttpCacheable(), $access);
+		}
+	}
+
+	public function testPagesHaveNoInlineCodeAndAreTheSameOnEveryRequest(): void
+	{
+		// ticket #43: no inline script or style, no nonce, so the same page is byte for byte the same every time
+		$this->writeFile(
+			'content/blog/code.md',
+			"---\nTitle: Code post\nDate: 2026-11-03\ntags: [news]\n---\nRun this:\n\n```bash\nls -la\n```\n"
+		);
+		$config = [ 'comments_url' => 'https://comments.example', 'nextcloud_site' => 'my_site', 'csp_nonce' => '' ];
+
+		foreach ([ '', 'blog', 'blog/tags', 'blog/tags/news', 'blog/search', 'blog/published', 'blog/code', 'blog/missing' ] as $page) {
+			$this->runPico($page, null, null, $config);
+			$first = $this->output;
+			$this->runPico($page, null, null, $config);
+			$this->assertSame($first, $this->output, $page);
+
+			$this->assertStringNotContainsString('nonce', $first, $page);
+			$this->assertStringNotContainsString('<style', $first, $page);
+			preg_match_all('#<script\b([^>]*)>#', $first, $scripts);
+			foreach ($scripts[1] as $attributes) {
+				if ($attributes === ' type="application/ld+json"') {
+					continue;
+				}
+				$this->assertMatchesRegularExpression('#\ssrc="[^"]+"#', $attributes, $page . ': inline script');
+			}
+			$this->assertDoesNotMatchRegularExpression('/<[^>]+\son[a-z]+=/i', $first, $page . ': inline event handler');
+		}
+
+		// what the pages load: the comments, the comment counts and the highlighting
+		$this->runPico('blog/code', null, null, $config);
+		$this->assertStringContainsString('/themes/default/comments.js"></script>', $this->output);
+		$this->assertStringContainsString('/themes/default/code-highlight.js"></script>', $this->output);
+		$this->assertStringContainsString('/themes/default/highlight.css">', $this->output);
+		$this->runPico('blog', null, null, $config);
+		$this->assertStringContainsString('/themes/default/comment-counts.js" data-endpoint=', $this->output);
 	}
 }

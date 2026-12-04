@@ -73,6 +73,12 @@ class ConfigService
 	/** @var string Opaque value mixed into page cache keys; change it to invalidate all cached pages at once */
 	public const PAGE_CACHE_SALT = 'page_cache_salt';
 
+	/**
+	 * @var string Seconds a shared cache (or a browser) may keep an anonymous visitor's public page before it
+	 *             checks back; '0' answers every page with no-store, as before
+	 */
+	public const HTTP_CACHE_MAX_AGE = 'http_cache_max_age';
+
 	/** @var IConfig */
 	protected $config;
 
@@ -108,6 +114,7 @@ class ConfigService
 			self::CUSTOM_DOMAINS => '',
 			self::PAGE_CACHE => '1',
 			self::PAGE_CACHE_SALT => '',
+			self::HTTP_CACHE_MAX_AGE => '60',
 		];
 	}
 
@@ -178,6 +185,23 @@ class ConfigService
 	{
 		$domain = array_search($site, $this->getCustomDomains(), true);
 		return ($domain !== false) ? (string) $domain : null;
+	}
+
+	/**
+	 * Returns the seconds a shared cache may keep a public page (the http_cache_max_age setting).
+	 *
+	 * Anything but a plain number of seconds (a negative or invalid value) gives 0: no HTTP caching.
+	 *
+	 * @return int
+	 */
+	public function getHttpCacheMaxAge(): int
+	{
+		$value = trim($this->getAppValue(self::HTTP_CACHE_MAX_AGE));
+		if (!preg_match('/^[0-9]{1,9}$/', $value)) {
+			return 0;
+		}
+
+		return (int) $value;
 	}
 
 	/**

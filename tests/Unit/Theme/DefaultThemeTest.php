@@ -677,22 +677,93 @@ class DefaultThemeTest extends TestCase
 		}
 	}
 
+	public function testThemeUsesNoNonceAndNoInlineCode(): void
+	{
+		foreach (self::TEMPLATES as $name) {
+			$source = (string) file_get_contents(self::THEME_DIR . $name . '.twig');
+			$this->assertStringNotContainsString('csp_nonce', $source, $name);
+			$this->assertStringNotContainsString('nonce', $source, $name);
+			$this->assertStringNotContainsString('<style', $source, $name);
+			preg_match_all('#<script\b([^>]*)>#', $source, $scripts);
+			foreach ($scripts[1] as $attributes) {
+				if (trim($attributes) === 'type="application/ld+json"') {
+					continue;
+				}
+				$this->assertMatchesRegularExpression('#\ssrc="[^"]+"#', $attributes, $name . ': inline script');
+			}
+		}
+
+		$config = ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example', 'nextcloud_site' => 'web'];
+		$pages = [
+			['index', ['meta' => ['title' => 'Post', 'date' => '2026-01-01'], 'content' => '<pre><code class="language-php">echo 1;</code></pre>']],
+			['blog-index', ['meta' => ['title' => 'Blog']]],
+			['blog-tag', ['meta' => ['title' => 'a', 'tag' => 'a']]],
+			['blog-tags', ['meta' => ['title' => 'Tags']]],
+			['search', ['meta' => ['title' => 'Search']]],
+		];
+		foreach ($pages as [$template, $variables]) {
+			$html = $this->render($template, $variables + ['config' => $config, 'theme_url' => '/t'], self::listedPosts());
+			$this->assertStringNotContainsString('n0nce', $html, $template);
+			$this->assertStringNotContainsString('nonce=', $html, $template);
+			$this->assertStringNotContainsString('<style', $html, $template);
+			$this->assertSame(0, preg_match('#<script(?![^>]*\ssrc=")(?! type="application/ld\+json")[^>]*>#', $html), $template . ': inline script');
+		}
+	}
+
 	public function testRemarkThemeFollowsShownColourScheme(): void
 	{
 		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
-		preg_match('#<script nonce="\{\{ config.csp_nonce \}\}">\s*var remark_config = \{.*?\};\s*</script>#s', $source, $match);
-		$this->assertNotEmpty($match, 'inline remark_config script with nonce not found');
-		$script = $match[0];
+		$script = $this->themeScript('comments.js');
+		$this->assertSame(1, preg_match('#window\.remark_config = \{.*?\};#s', $script, $match), 'remark_config not found in comments.js');
+		$config = $match[0];
 
-		$this->assertDoesNotMatchRegularExpression('/theme\s*:\s*[\'"]light[\'"]\s*,/', $script);
+		$this->assertDoesNotMatchRegularExpression('/theme\s*:\s*[\'"]light[\'"]\s*,/', $config);
 		$this->assertMatchesRegularExpression(
 			"/theme\\s*:\\s*document\\.documentElement\\.getAttribute\\('data-theme'\\)\\s*\\|\\|\\s*\\(window\\.matchMedia && "
 				. "window\\.matchMedia\\('\\(prefers-color-scheme: dark\\)'\\)\\.matches \\? 'dark' : 'light'\\),/",
-			$script
+			$config
 		);
 		$this->assertStringNotContainsString('localStorage', $source);
+		$this->assertStringNotContainsString('localStorage', $script);
 		$this->assertStringNotContainsString('sessionStorage', $source);
 		$this->assertStringNotContainsString('document.cookie', $source);
+	}
+
+	public function testRemarkGetsItsConfigFromAFileBeforeEmbedJs(): void
+	{
+		$config = ['comments_url' => 'https://c.example', 'nextcloud_site' => 'web'];
+		$html = $this->render('index', ['theme_url' => '/t', 'meta' => ['title' => 'Post', 'date' => '2026-01-01'], 'config' => $config]);
+
+		$this->assertStringContainsString(
+			'<div id="remark42" data-host="https&#x3A;&#x2F;&#x2F;c.example" data-site-id="web"></div>' . "\n"
+				. '        <script defer src="/t/comments.js"></script>' . "\n"
+				. '        <script defer src="https://c.example/web/embed.js"></script>',
+			$html
+		);
+
+		$script = $this->themeScript('comments.js');
+		$this->assertStringContainsString("document.getElementById('remark42')", $script);
+		$this->assertStringContainsString("host: element.getAttribute('data-host')", $script);
+		$this->assertStringContainsString("site_id: element.getAttribute('data-site-id')", $script);
+		$this->assertStringContainsString('url: window.location.origin + window.location.pathname,', $script);
+		$this->assertStringContainsString("locale: 'sv-SE'", $script);
+	}
+
+	public function testRemarkAttributesAreEscaped(): void
+	{
+		$config = ['comments_url' => 'https://c.example/"><script>', 'nextcloud_site' => 'w"b'];
+		$html = $this->render('index', ['meta' => ['title' => 'Post'], 'config' => $config]);
+
+		$this->assertStringContainsString('data-host="https&#x3A;&#x2F;&#x2F;c.example&#x2F;&quot;&gt;&lt;script&gt;"', $html);
+		$this->assertStringContainsString('data-site-id="w&quot;b"', $html);
+		$this->assertStringNotContainsString('"><script>', $html);
+	}
+
+	/** @return string a script file of the theme */
+	private function themeScript(string $name): string
+	{
+		$this->assertFileExists(self::THEME_DIR . $name);
+		return (string) file_get_contents(self::THEME_DIR . $name);
 	}
 
 	public function testHeaderHasOneHiddenColourSchemeButtonAfterNav(): void
@@ -717,11 +788,12 @@ class DefaultThemeTest extends TestCase
 
 	public function testHeadScriptAppliesStoredChoiceBeforeStylesheet(): void
 	{
-		$head = $this->renderHead(['config' => ['csp_nonce' => 'n0nce'], 'theme_url' => '/t']);
+		$head = $this->renderHead(['theme_url' => '/t']);
 
-		$this->assertSame(1, preg_match('#<script nonce="n0nce">(.*?)</script>#s', $head, $match, PREG_OFFSET_CAPTURE));
-		$this->assertLessThan(strpos($head, '<link rel="stylesheet" href="/t/style.css">'), $match[0][1]);
-		$script = $match[1][0];
+		$tag = '<script src="/t/theme-init.js"></script>';
+		$this->assertSame(1, substr_count($head, $tag), 'loaded without defer or async, so it runs before the page is drawn');
+		$this->assertLessThan(strpos($head, '<link rel="stylesheet" href="/t/style.css">'), strpos($head, $tag));
+		$script = $this->themeScript('theme-init.js');
 		$this->assertMatchesRegularExpression("/try\\s*\\{.*localStorage\\.getItem\\('theme'\\).*\\}\\s*catch/s", $script);
 		$this->assertStringContainsString("=== 'light'", $script);
 		$this->assertStringContainsString("=== 'dark'", $script);
@@ -731,11 +803,11 @@ class DefaultThemeTest extends TestCase
 
 	public function testToggleScriptSwitchesAndStoresScheme(): void
 	{
-		$html = $this->renderBase(['config' => ['csp_nonce' => 'n0nce']]);
+		$html = $this->renderBase(['theme_url' => '/t']);
 		$body = substr($html, (int) strpos($html, '<body>'));
 
-		$this->assertSame(1, preg_match('#</footer>\s*<script nonce="n0nce">(.*?)</script>\s*</body>#s', $body, $match));
-		$script = $match[1];
+		$this->assertSame(1, preg_match('#</footer>\s*<script defer src="/t/theme-toggle.js"></script>\s*</body>#s', $body));
+		$script = $this->themeScript('theme-toggle.js');
 		$this->assertStringContainsString("getElementById('theme-toggle')", $script);
 		$this->assertStringContainsString("addEventListener('click'", $script);
 		$this->assertStringContainsString("root.getAttribute('data-theme')", $script);
@@ -747,15 +819,23 @@ class DefaultThemeTest extends TestCase
 		$this->assertSame(0, preg_match('/<[^>]+\son[a-z]+=/i', $html), 'inline event handler attribute found');
 	}
 
-	public function testSearchInlineStyleUsesThemeProperties(): void
+	public function testSearchStylesAreInTheStylesheetAndUseThemeProperties(): void
 	{
 		$source = (string) file_get_contents(self::THEME_DIR . 'search.twig');
-		$this->assertSame(1, preg_match('#<style nonce="\{\{ config.csp_nonce \}\}">(.*?)</style>#s', $source, $match));
-		$style = $match[1];
+		$this->assertStringNotContainsString('<style', $source);
 
-		$this->assertSame([], $this->literalColours($style));
-		$this->assertMatchesRegularExpression('/mark\s*\{[^}]*var\(--color-mark-bg\)/', $style);
-		$this->assertMatchesRegularExpression('/#search-input\s*\{[^}]*var\(--color-input-bg\)/', $style);
+		$css = $this->readStylesheet();
+		$mark = $this->findBlock($css, '/#search-results mark\s*\{/');
+		$input = $this->findBlock($css, '/#search-input\s*\{/');
+		$this->assertNotNull($mark);
+		$this->assertNotNull($input);
+		$this->assertSame([], $this->literalColours($mark[2] . $input[2]));
+		$this->assertMatchesRegularExpression('/background\s*:\s*var\(--color-mark-bg\)/', $mark[2]);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-mark-text\)/', $mark[2]);
+		$this->assertMatchesRegularExpression('/background\s*:\s*var\(--color-input-bg\)/', $input[2]);
+		$this->assertMatchesRegularExpression('/color\s*:\s*var\(--color-input-text\)/', $input[2]);
+		// marks elsewhere (e.g. in a post) look as before: only the search results' marks are styled
+		$this->assertDoesNotMatchRegularExpression('/(^|[},]\s*)mark\s*\{/', $css);
 	}
 
 	private const TRANSLATED_PAGES = [
@@ -1705,17 +1785,24 @@ class DefaultThemeTest extends TestCase
 		];
 	}
 
-	/** @return string[] the comment-count scripts of a page */
+	/** @return string[] the comment-count script tags of a page */
 	private function commentCountScripts(string $html): array
 	{
-		preg_match_all('#<script[^>]*>(?:(?!</script>).)*api/v1/counts(?:(?!</script>).)*</script>#s', $html, $match);
+		preg_match_all('#<script[^>]*comment-counts\.js[^>]*>(?:(?!</script>).)*</script>#s', $html, $match);
 		return $match[0];
+	}
+
+	/** @return string the decoded value of an attribute of a tag */
+	private function attribute(string $tag, string $name): string
+	{
+		$this->assertSame(1, preg_match('#\s' . preg_quote($name, '#') . '="([^"]*)"#', $tag, $match), $name . ' missing');
+		return html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5);
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('postListProvider')]
 	public function testListedPostsCarryTheirThreadAndThePageHasOneCountScript(string $template, array $variables): void
 	{
-		$html = $this->render($template, $variables + ['config' => self::COMMENTS_CONFIG], self::listedPosts());
+		$html = $this->render($template, $variables + ['config' => self::COMMENTS_CONFIG, 'theme_url' => '/t'], self::listedPosts());
 
 		preg_match_all('#<article class="post">\s*<h2><a href="([^"]*)">#', $html, $links);
 		preg_match_all('#<p class="date" data-comments-thread="([^"]*)"><time#', $html, $threads);
@@ -1725,18 +1812,22 @@ class DefaultThemeTest extends TestCase
 
 		$scripts = $this->commentCountScripts($html);
 		$this->assertCount(1, $scripts);
-		$script = $scripts[0];
-		$this->assertStringStartsWith('<script nonce="n0nce">', $script);
+		$tag = $scripts[0];
+		$this->assertStringStartsWith('<script defer src="/t/comment-counts.js" ', $tag);
+		$this->assertStringEndsWith('></script>', $tag);
 		$this->assertSame(3, substr_count($html, '<script'), 'the two theme scripts and the count script');
+		$this->assertSame('https://c.example/api/v1/counts?site=web', $this->attribute($tag, 'data-endpoint'));
+
+		$script = $this->themeScript('comment-counts.js');
+		$this->assertStringContainsString('document.currentScript', $script);
+		$this->assertStringContainsString("script.getAttribute('data-endpoint')", $script);
 		$this->assertSame(1, substr_count($script, 'fetch('), 'one request for the whole list');
-		$this->assertStringContainsString('var endpoint = "https://c.example/api/v1/counts?site=web";', $script);
+		$this->assertStringContainsString('fetch(endpoint, {', $script);
 		$this->assertStringContainsString("method: 'POST'", $script);
 		$this->assertStringContainsString('body: JSON.stringify(urls)', $script);
-		$this->assertStringNotContainsString(' src=', $script);
 		$this->assertStringNotContainsString('innerHTML', $script);
 		$this->assertStringContainsString(".catch(function () {})", $script);
-		preg_match_all('#https?://[^"\'\s]+#', $script, $urls);
-		$this->assertSame(['https://c.example/api/v1/counts?site=web'], array_values(array_unique($urls[0])), 'no request anywhere but comments_url');
+		$this->assertDoesNotMatchRegularExpression('#https?://#', $script, 'no request anywhere but the endpoint from the page');
 		$this->assertStringContainsString("'#comments'", $script);
 	}
 
@@ -1747,12 +1838,14 @@ class DefaultThemeTest extends TestCase
 		$post = $this->renderPost('blog/post-2', $pages);
 
 		// the post page: its own address, origin + path
-		$this->assertStringContainsString('url: window.location.origin + window.location.pathname,', $post);
+		$this->assertStringContainsString('/comments.js"></script>', $post);
+		$this->assertStringContainsString('url: window.location.origin + window.location.pathname,', $this->themeScript('comments.js'));
 		// the list: the post's page.url (the address the post page is opened at) ...
 		$this->assertSame(1, preg_match('#<a href="/blog/post-2">Post 2</a></h2>\s*<p class="date" data-comments-thread="([^"]*)">#', $list, $match));
 		$this->assertSame($pages['blog/post-2']['url'], html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5));
 		// ... resolved against the list's address and cut down to origin + path in the same way
-		$script = $this->commentCountScripts($list)[0];
+		$this->assertCount(1, $this->commentCountScripts($list));
+		$script = $this->themeScript('comment-counts.js');
 		$this->assertStringContainsString("var u = new URL(href, location.href);", $script);
 		$this->assertStringContainsString('var thread = u.origin + u.pathname;', $script);
 		$this->assertStringContainsString("link.href = item.getAttribute('data-comments-thread') + '#comments';", $script);
@@ -1823,37 +1916,47 @@ class DefaultThemeTest extends TestCase
 	public static function commentCountTextsProvider(): array
 	{
 		return [
-			'en' => ['blog/index', '{"one":"1 comment","other":"%d comments"}'],
-			'fr' => ['fr/blog/index', '{"one":"1 commentaire","other":"%d commentaires"}'],
-			'es' => ['es/blog/index', '{"one":"1 comentario","other":"%d comentarios"}'],
+			'en' => ['blog/index', '1 comment', '%d comments'],
+			'fr' => ['fr/blog/index', '1 commentaire', '%d commentaires'],
+			'es' => ['es/blog/index', '1 comentario', '%d comentarios'],
 		];
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('commentCountTextsProvider')]
-	public function testCountTextsComeFromTheThemeLanguage(string $id, string $texts): void
+	public function testCountTextsComeFromTheThemeLanguage(string $id, string $one, string $other): void
 	{
 		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'current_page' => ['id' => $id], 'config' => self::COMMENTS_CONFIG], self::listedPosts());
 
-		$script = $this->commentCountScripts($html)[0];
-		$this->assertStringContainsString('var texts = ' . $texts . ';', $script);
+		$tag = $this->commentCountScripts($html)[0];
+		$this->assertSame($one, $this->attribute($tag, 'data-text-one'));
+		$this->assertSame($other, $this->attribute($tag, 'data-text-other'));
+
+		$script = $this->themeScript('comment-counts.js');
+		$this->assertStringContainsString("one: script.getAttribute('data-text-one')", $script);
+		$this->assertStringContainsString("other: script.getAttribute('data-text-other')", $script);
 		$this->assertStringContainsString("count === 1 ? texts.one : texts.other.replace('%d', String(count))", $script);
 		$this->assertStringContainsString('!(count >= 1)', $script);
 	}
 
-	public function testCountScriptValuesAreJsonEncoded(): void
+	public function testCountScriptAttributesAreEscaped(): void
 	{
-		$config = ['csp_nonce' => 'n0nce', 'comments_url' => 'https://c.example/"</script>', 'nextcloud_site' => 'w&b'];
+		$config = ['comments_url' => 'https://c.example/"</script>', 'nextcloud_site' => 'w&b'];
 		$html = $this->render('blog-index', ['meta' => ['title' => 'Blog'], 'config' => $config], self::listedPosts());
 
 		$this->assertStringNotContainsString('"</script>', $html);
-		$this->assertStringContainsString('var endpoint = "https://c.example/\u0022\u003C/script\u003E/api/v1/counts?site=w%26b";', $html);
+		$tag = $this->commentCountScripts($html)[0];
+		$this->assertSame('https://c.example/"</script>/api/v1/counts?site=w%26b', $this->attribute($tag, 'data-endpoint'));
 	}
 
 	/* Code highlighting */
 
 	private const HIGHLIGHT_LANGUAGES = ['bash', 'php', 'sql', 'javascript', 'yaml', 'apache', 'nginx', 'ini', 'dockerfile', 'xml'];
 
-	private const HIGHLIGHT_SCRIPT_TAG = '<script defer nonce="n0nce" src="/themes/default/highlight.min.js"></script>';
+	private const HIGHLIGHT_SCRIPT_TAG = '<script defer src="/themes/default/highlight.min.js"></script>';
+
+	private const HIGHLIGHT_INIT_TAG = '<script defer src="/themes/default/code-highlight.js"></script>';
+
+	private const HIGHLIGHT_STYLE_TAG = '<link rel="stylesheet" href="/themes/default/highlight.css">';
 
 	private function renderIndex(string $content, array $extra = [], array $sources = []): string
 	{
@@ -1898,6 +2001,8 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringNotContainsString('highlight.min.js', $html);
 		$this->assertStringNotContainsString('hljs', $html);
 		$this->assertStringNotContainsString('--hl-', $html);
+		$this->assertStringNotContainsString('highlight.css', $html);
+		$this->assertStringNotContainsString('code-highlight.js', $html);
 	}
 
 	public function testPageWithCodeBlockLoadsScriptAndColours(): void
@@ -1911,10 +2016,12 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringContainsString(self::HIGHLIGHT_SCRIPT_TAG, $afterMain);
 		$this->assertSame(1, substr_count($html, 'highlight.min.js'));
 
-		$this->assertSame(1, preg_match_all('#<style nonce="n0nce">(.*?)</style>#s', $head, $styles));
-		$this->assertStringContainsString('.hljs-keyword', $styles[1][0]);
-		$this->assertStringContainsString('--hl-keyword', $styles[1][0]);
-		$this->assertLessThan(strpos($head, '<style nonce="n0nce">'), (int) strpos($head, '/style.css'), 'colours come after the stylesheet');
+		$this->assertSame(1, substr_count($html, self::HIGHLIGHT_STYLE_TAG));
+		$this->assertStringContainsString(self::HIGHLIGHT_STYLE_TAG, $head);
+		$this->assertLessThan(strpos($head, self::HIGHLIGHT_STYLE_TAG), (int) strpos($head, '/style.css'), 'colours come after the stylesheet');
+		$style = $this->highlightStyle();
+		$this->assertStringContainsString('.hljs-keyword', $style);
+		$this->assertStringContainsString('--hl-keyword', $style);
 
 		$init = $this->highlightInitScript($html);
 		$this->assertStringContainsString('hljs.highlight(text, {language: language, ignoreIllegals: true})', $init);
@@ -1935,8 +2042,8 @@ class DefaultThemeTest extends TestCase
 		$expected = $this->renderIndex($content, [], ['index' => $this->indexBeforeHighlighting()]);
 		$html = $this->renderIndex($content);
 
-		$html = (string) preg_replace('#<style nonce="n0nce">.*?</style>#s', '', $html, 1, $styles);
-		$html = (string) preg_replace('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*<script nonce="n0nce">.*?</script>#s', '', $html, 1, $scripts);
+		$html = str_replace(self::HIGHLIGHT_STYLE_TAG, '', $html, $styles);
+		$html = (string) preg_replace('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*' . preg_quote(self::HIGHLIGHT_INIT_TAG, '#') . '#s', '', $html, 1, $scripts);
 		$this->assertSame([1, 1], [$styles, $scripts]);
 		$this->assertSame(
 			(string) preg_replace('#\s+#', ' ', $expected),
@@ -1958,16 +2065,16 @@ class DefaultThemeTest extends TestCase
 
 	private function highlightInitScript(string $html): string
 	{
-		$this->assertSame(1, preg_match('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*<script nonce="n0nce">(.*?)</script>#s', $html, $match));
-		return $match[1];
+		$this->assertSame(1, preg_match('#' . preg_quote(self::HIGHLIGHT_SCRIPT_TAG, '#') . '\s*' . preg_quote(self::HIGHLIGHT_INIT_TAG, '#') . '#s', $html));
+		return $this->themeScript('code-highlight.js');
 	}
 
-	/** @return string the inline init script as written in index.twig */
+	/** @return string the init script (code-highlight.js), which index.twig loads right after highlight.min.js */
 	private function highlightSource(): string
 	{
 		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
-		$this->assertSame(1, preg_match('#src="\{\{ theme_url \}\}/highlight.min.js"></script>\s*<script nonce="\{\{ config.csp_nonce \}\}">(.*?)</script>#s', $source, $script));
-		return $script[1];
+		$this->assertSame(1, preg_match('#<script defer src="\{\{ theme_url \}\}/highlight.min.js"></script>\s*<script defer src="\{\{ theme_url \}\}/code-highlight.js"></script>#s', $source));
+		return $this->themeScript('code-highlight.js');
 	}
 
 	public function testInitScriptHighlightsOnlyLabelledBlocksAndNeverGuesses(): void
@@ -2047,12 +2154,13 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringNotContainsString('url(', $html);
 	}
 
-	/** @return string the body of the nonce'd <style> in index.twig */
+	/** @return string highlight.css (the token colours) without comments; index.twig has no <style> */
 	private function highlightStyle(): string
 	{
 		$source = (string) file_get_contents(self::THEME_DIR . 'index.twig');
-		$this->assertSame(1, preg_match_all('#<style nonce="\{\{ config.csp_nonce \}\}">(.*?)</style>#s', $source, $match));
-		return $match[1][0];
+		$this->assertStringNotContainsString('<style', $source);
+		$this->assertSame(1, substr_count($source, '<link rel="stylesheet" href="{{ theme_url }}/highlight.css">'));
+		return (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(self::THEME_DIR . 'highlight.css'));
 	}
 
 	public function testTokenColoursOnlySetColourFromThemeProperties(): void
@@ -2128,7 +2236,7 @@ class DefaultThemeTest extends TestCase
 
 	/* Search page */
 
-	private const SEARCH_SCRIPT_TAG = '<script defer nonce="n0nce" src="/themes/default/search.js"></script>';
+	private const SEARCH_SCRIPT_TAG = '<script defer src="/themes/default/search.js"></script>';
 
 	private function renderSearch(string $id = 'blog/search'): string
 	{
@@ -2157,12 +2265,14 @@ class DefaultThemeTest extends TestCase
 		$this->assertStringNotContainsString('lunr', $source);
 	}
 
-	public function testSearchPageLoadsOnlyItsScriptWithTheNonce(): void
+	public function testSearchPageLoadsOnlyItsScriptFromAFile(): void
 	{
 		$html = $this->renderSearch();
 		$this->assertSame(1, substr_count($html, self::SEARCH_SCRIPT_TAG));
 		$this->assertStringContainsString(self::SEARCH_SCRIPT_TAG, substr($html, (int) strpos($html, '</main>')));
-		$this->assertSame(0, preg_match('/<script(?![^>]*nonce="n0nce")(?![^>]*type="application\/ld\+json")[^>]*>/', $html), 'script without nonce');
+		$this->assertSame(0, preg_match('/<script(?![^>]*\ssrc=")(?![^>]*type="application\/ld\+json")[^>]*>/', $html), 'inline script');
+		$this->assertStringNotContainsString('nonce', $html);
+		$this->assertStringNotContainsString('<style', $html);
 		// the theme toggle and the search script; no inline search code
 		$this->assertSame(3, substr_count($html, '<script'));
 

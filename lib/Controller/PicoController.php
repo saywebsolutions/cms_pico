@@ -48,6 +48,7 @@ use OCA\CMSPico\Http\PicoAssetResponse;
 use OCA\CMSPico\Http\PicoErrorResponse;
 use OCA\CMSPico\Http\PicoPageResponse;
 use OCA\CMSPico\Http\ServiceUnavailableResponse;
+use OCA\CMSPico\Service\HttpCacheService;
 use OCA\CMSPico\Service\PageCacheService;
 use OCA\CMSPico\Service\WebsitesService;
 use OCP\AppFramework\Controller;
@@ -95,6 +96,9 @@ class PicoController extends Controller
 	/** @var PageCacheService */
 	private $pageCacheService;
 
+	/** @var HttpCacheService */
+	private $httpCacheService;
+
 	/**
 	 * PicoController constructor.
 	 *
@@ -104,6 +108,7 @@ class PicoController extends Controller
 	 * @param IL10N            $l10n
 	 * @param WebsitesService  $websitesService
 	 * @param PageCacheService $pageCacheService
+	 * @param HttpCacheService $httpCacheService
 	 */
 	public function __construct(
 		IRequest $request,
@@ -111,7 +116,8 @@ class PicoController extends Controller
 		IUserSession $userSession,
 		IL10N $l10n,
 		WebsitesService $websitesService,
-		PageCacheService $pageCacheService
+		PageCacheService $pageCacheService,
+		HttpCacheService $httpCacheService
 	) {
 		parent::__construct(Application::APP_NAME, $request);
 
@@ -120,6 +126,7 @@ class PicoController extends Controller
 		$this->l10n = $l10n;
 		$this->websitesService = $websitesService;
 		$this->pageCacheService = $pageCacheService;
+		$this->httpCacheService = $httpCacheService;
 	}
 
 	/**
@@ -145,7 +152,10 @@ class PicoController extends Controller
 			$cachedPage = $this->pageCacheService->get($site, $page, $userId, $proxyRequest);
 			if ($cachedPage !== null) {
 				$response = new PicoPageResponse($cachedPage['html'], $cachedPage['notFound'], $cachedPage['contentType']);
-				return $response->addHeader('X-Pico-Cache', 'HIT');
+				$response->addHeader('X-Pico-Cache', 'HIT');
+
+				$httpCacheable = !$cachedPage['notFound'] && (($cachedPage['httpCacheable'] ?? false) === true);
+				return $this->withHttpCache($response, $cachedPage['html'], $httpCacheable, $userId, $cachedPage['expires'] ?? null);
 			}
 
 			$retryDelays = self::LOCKED_RETRY_DELAYS;
@@ -156,6 +166,7 @@ class PicoController extends Controller
 					$notFound = $picoPage->is404Content();
 					$contentType = $picoPage->getContentType();
 					$nextPublishTime = $picoPage->getNextPublishTime();
+					$httpCacheable = !$notFound && $picoPage->isHttpCacheable();
 					break;
 				} catch (LockedException $e) {
 					// a content file is locked for a moment (e.g. many parallel renders); try again shortly
@@ -177,11 +188,14 @@ class PicoController extends Controller
 				$output,
 				$notFound,
 				$contentType,
-				$nextPublishTime
+				$nextPublishTime,
+				$httpCacheable
 			);
 
 			$response = new PicoPageResponse($output, $notFound, $contentType);
-			return $response->addHeader('X-Pico-Cache', 'MISS');
+			$response->addHeader('X-Pico-Cache', 'MISS');
+
+			return $this->withHttpCache($response, $output, $httpCacheable, $userId, $nextPublishTime);
 		} catch (WebsiteNotFoundException | WebsiteInvalidOwnerException $e) {
 			return new NotFoundResponse($this->l10n->t(
 				'The requested website could not be found on the server. Maybe the website was deleted?'
@@ -227,6 +241,38 @@ class PicoController extends Controller
 			);
 			return new PicoErrorResponse($errorMessage, $e);
 		}
+	}
+
+	/**
+	 * Lets a cache in front of Nextcloud keep a page for a short time (see HttpCacheService), if it may: an
+	 * anonymous GET request of a page that is HTTP-cacheable (see PicoPage::isHttpCacheable()), with a max-age
+	 * above 0. Every other response keeps Nextcloud's default no-store and gets no ETag.
+	 *
+	 * @param PicoPageResponse $response
+	 * @param string           $body
+	 * @param bool             $httpCacheable
+	 * @param string|null      $userId
+	 * @param int|null         $nextPublishTime
+	 *
+	 * @return Response
+	 */
+	private function withHttpCache(
+		PicoPageResponse $response,
+		string $body,
+		bool $httpCacheable,
+		?string $userId,
+		?int $nextPublishTime
+	): Response {
+		if (!$httpCacheable || ($userId !== null) || ($this->request->getMethod() !== 'GET')) {
+			return $response;
+		}
+
+		$maxAge = $this->httpCacheService->getMaxAge($nextPublishTime);
+		if ($maxAge <= 0) {
+			return $response;
+		}
+
+		return $this->httpCacheService->apply($response, $body, $maxAge);
 	}
 
 	/**

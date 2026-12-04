@@ -32,13 +32,17 @@ use OCA\CMSPico\Http\PicoAssetResponse;
 use OCA\CMSPico\Model\PicoAsset;
 use OCA\CMSPico\Model\PicoPage;
 use OCA\CMSPico\Service\ConfigService;
+use OCA\CMSPico\Service\HttpCacheService;
 use OCA\CMSPico\Service\PageCacheService;
 use OCA\CMSPico\Service\WebsitesService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\RedirectResponse;
+use OCP\AppFramework\Http\Response;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IL10N;
 use OCP\IRequest;
 use OCP\IURLGenerator;
+use OCP\IUser;
 use OCP\IUserSession;
 use OCP\Lock\LockedException;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -59,6 +63,21 @@ class PicoControllerTest extends TestCase
 	/** @var bool whether this test put its stand-in server container in place */
 	private $serverReplaced = false;
 
+	/** @var string method of the request the controller answers */
+	private $requestMethod = 'GET';
+
+	/** @var array<string,string> headers of the request the controller answers */
+	private $requestHeaders = [];
+
+	/** @var string|null user the request is made by, null for an anonymous visitor */
+	private $userId = null;
+
+	/** @var string value of the http_cache_max_age app setting */
+	private $httpCacheMaxAge = '60';
+
+	/** @var int current time */
+	private $now = 1796000000;
+
 	protected function setUp(): void
 	{
 		$this->websitesService = $this->createMock(WebsitesService::class);
@@ -67,6 +86,10 @@ class PicoControllerTest extends TestCase
 		$this->pageCacheService->method('get')->willReturn(null);
 
 		$this->waits = [];
+		$this->requestMethod = 'GET';
+		$this->requestHeaders = [];
+		$this->userId = null;
+		$this->httpCacheMaxAge = '60';
 
 		// Nextcloud's responses read their default headers and the CSP nonce from
 		// \OC::$server; without a running server, these tests provide a stand-in
@@ -130,28 +153,36 @@ class PicoControllerTest extends TestCase
 		});
 
 		$userSession = $this->createMock(IUserSession::class);
-		$userSession->method('isLoggedIn')->willReturn(false);
+		$userSession->method('isLoggedIn')->willReturn($this->userId !== null);
+		if ($this->userId !== null) {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($this->userId);
+			$userSession->method('getUser')->willReturn($user);
+		}
 
 		$l10n = $this->createMock(IL10N::class);
 		$l10n->method('t')->willReturnArgument(0);
 
+		$request = $this->createRequest();
+
 		// records the waits between render attempts instead of really waiting
 		$waits = &$this->waits;
 		return new class (
-			$this->createMock(IRequest::class),
+			$request,
 			$urlGenerator,
 			$userSession,
 			$l10n,
 			$this->websitesService,
 			$this->pageCacheService,
+			$this->createHttpCacheService($request),
 			$waits
 		) extends PicoController {
 			/** @var int[] */
 			private $waits;
 
-			public function __construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService, array &$waits)
+			public function __construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService, $httpCacheService, array &$waits)
 			{
-				parent::__construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService);
+				parent::__construct($request, $urlGenerator, $userSession, $l10n, $websitesService, $pageCacheService, $httpCacheService);
 				$this->waits = &$waits;
 			}
 
@@ -160,6 +191,35 @@ class PicoControllerTest extends TestCase
 				$this->waits[] = $milliseconds;
 			}
 		};
+	}
+
+	private function createRequest(): IRequest
+	{
+		$request = $this->createMock(IRequest::class);
+		$request->method('getMethod')->willReturnCallback(function (): string {
+			return $this->requestMethod;
+		});
+		$request->method('getHeader')->willReturnCallback(function (string $name): string {
+			return $this->requestHeaders[$name] ?? '';
+		});
+		$request->method('getRequestUri')->willReturn('/apps/cms_pico/pico/test_site/');
+		return $request;
+	}
+
+	private function createHttpCacheService(IRequest $request): HttpCacheService
+	{
+		$config = $this->createMock(\OCP\IConfig::class);
+		$config->method('getAppValue')->willReturnCallback(function (string $app, string $key, string $default = '') {
+			return ($key === ConfigService::HTTP_CACHE_MAX_AGE) ? $this->httpCacheMaxAge : $default;
+		});
+		$configService = new ConfigService($config, new \Psr\Log\NullLogger());
+
+		$timeFactory = $this->createMock(ITimeFactory::class);
+		$timeFactory->method('getTime')->willReturnCallback(function (): int {
+			return $this->now;
+		});
+
+		return new HttpCacheService($configService, $request, $timeFactory);
 	}
 
 	public function testLockedContentFileOnceIsRetriedAndServed(): void
@@ -288,7 +348,8 @@ class PicoControllerTest extends TestCase
 			'<html>not found</html>',
 			true,
 			'text/html; charset=utf-8',
-			$publishTime
+			$publishTime,
+			false
 		);
 
 		$response = $this->createController()->getPage('test_site', 'blog/later');
@@ -406,7 +467,8 @@ class PicoControllerTest extends TestCase
 			$this->createMock(IUserSession::class),
 			$this->createMock(IL10N::class),
 			$this->websitesService,
-			$this->pageCacheService
+			$this->pageCacheService,
+			$this->createHttpCacheService($request)
 		);
 
 		$response = $controller->getPage('test_site', 'favicon.ico');
@@ -447,6 +509,284 @@ class PicoControllerTest extends TestCase
 
 		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
 		$this->assertSame([], $this->waits);
+	}
+
+	/* HTTP caching (ticket #43) */
+
+	private const NO_STORE = 'no-cache, no-store, must-revalidate';
+
+	/**
+	 * Lets the mocked websites service render the given page.
+	 */
+	private function servePage(string $output, bool $httpCacheable = true, bool $notFound = false, ?int $nextPublishTime = null, string $contentType = 'text/html; charset=utf-8'): void
+	{
+		$this->websitesService->method('getPage')->willReturnCallback(
+			function () use ($output, $httpCacheable, $notFound, $nextPublishTime, $contentType) {
+				$picoPage = $this->createMock(PicoPage::class);
+				$picoPage->method('render')->willReturn($output);
+				$picoPage->method('is404Content')->willReturn($notFound);
+				$picoPage->method('getContentType')->willReturn($contentType);
+				$picoPage->method('getNextPublishTime')->willReturn($nextPublishTime);
+				$picoPage->method('isHttpCacheable')->willReturn($httpCacheable);
+				return $picoPage;
+			}
+		);
+	}
+
+	/**
+	 * Lets the mocked page cache answer with a stored entry.
+	 */
+	private function hitPage(string $html, bool $httpCacheable = true, bool $notFound = false, ?int $expires = null): void
+	{
+		$this->pageCacheService = $this->createMock(PageCacheService::class);
+		$this->pageCacheService->method('get')->willReturn([
+			'html' => $html,
+			'notFound' => $notFound,
+			'contentType' => 'text/html; charset=utf-8',
+			'httpCacheable' => $httpCacheable,
+			'expires' => $expires,
+		]);
+		$this->websitesService->expects($this->never())->method('getPage');
+	}
+
+	private function assertCacheable(Response $response, string $body, int $maxAge = 60): void
+	{
+		$headers = $response->getHeaders();
+		$this->assertSame('public, max-age=' . $maxAge . ', must-revalidate', $headers['Cache-Control'] ?? null);
+		$this->assertSame('"' . sha1($body) . '"', $headers['ETag'] ?? null);
+		$this->assertSame(gmdate('D, d M Y H:i:s', $this->now + $maxAge) . ' GMT', $headers['Expires'] ?? null);
+	}
+
+	private function assertNotCacheable(Response $response): void
+	{
+		$headers = $response->getHeaders();
+		$this->assertSame(self::NO_STORE, $headers['Cache-Control'] ?? null);
+		$this->assertArrayNotHasKey('ETag', $headers);
+		$this->assertArrayNotHasKey('Last-Modified', $headers);
+	}
+
+	public function testAnonymousPublicPageIsCacheableOnMiss(): void
+	{
+		$this->servePage('<html>page</html>');
+		$this->pageCacheService->expects($this->once())->method('set')->with(
+			'test_site', 'about', null, false, '<html>page</html>', false, 'text/html; charset=utf-8', null, true
+		);
+
+		$response = $this->createController()->getPage('test_site', 'about');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('MISS', $response->getHeaders()['X-Pico-Cache'] ?? null);
+		$this->assertSame('<html>page</html>', $response->render());
+		$this->assertCacheable($response, '<html>page</html>');
+	}
+
+	public function testHitAndMissGiveTheSameBodyAndETag(): void
+	{
+		$this->servePage('<html>page</html>');
+		$miss = $this->createController()->getPage('test_site', 'about');
+
+		$this->hitPage('<html>page</html>');
+		$hit = $this->createController()->getPage('test_site', 'about');
+
+		$this->assertSame('HIT', $hit->getHeaders()['X-Pico-Cache'] ?? null);
+		$this->assertSame($miss->render(), $hit->render());
+		$this->assertCacheable($hit, '<html>page</html>');
+		$this->assertSame($miss->getHeaders()['ETag'], $hit->getHeaders()['ETag']);
+	}
+
+	public function testPublicDocumentsAreCacheable(): void
+	{
+		$documents = [
+			'feed.xml' => [ '<feed/>', 'application/atom+xml; charset=utf-8' ],
+			'sitemap.xml' => [ '<urlset/>', 'application/xml; charset=utf-8' ],
+			'robots.txt' => [ "User-agent: *\n", 'text/plain; charset=utf-8' ],
+			'search.json' => [ '{"posts":[]}', 'application/json; charset=utf-8' ],
+		];
+		foreach ($documents as $page => [ $output, $contentType ]) {
+			$this->websitesService = $this->createMock(WebsitesService::class);
+			$this->servePage($output, true, false, null, $contentType);
+
+			$response = $this->createController()->getPage('test_site', $page, true);
+
+			$this->assertSame($contentType, $response->getHeaders()['Content-Type'] ?? null, $page);
+			$this->assertCacheable($response, $output);
+		}
+	}
+
+	public static function matchingValidatorProvider(): array
+	{
+		$etag = sha1('<html>page</html>');
+		return [
+			'strong' => [ '"' . $etag . '"' ],
+			'weak' => [ 'W/"' . $etag . '"' ],
+			'list' => [ '"other", W/"' . $etag . '"' ],
+			'apache gzip' => [ '"' . $etag . '-gzip"' ],
+			'apache brotli' => [ '"' . $etag . '-br"' ],
+			'any' => [ '*' ],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('matchingValidatorProvider')]
+	public function testMatchingValidatorIsAnswered304(string $ifNoneMatch): void
+	{
+		$this->requestHeaders = [ 'If-None-Match' => $ifNoneMatch ];
+
+		foreach ([ 'miss', 'hit' ] as $path) {
+			if ($path === 'miss') {
+				$this->servePage('<html>page</html>');
+			} else {
+				$this->hitPage('<html>page</html>');
+			}
+
+			$response = $this->createController()->getPage('test_site', 'about');
+
+			$this->assertSame(Http::STATUS_NOT_MODIFIED, $response->getStatus(), $path);
+			$this->assertSame('', $response->render(), $path);
+			$this->assertCacheable($response, '<html>page</html>');
+		}
+	}
+
+	public function testOtherValidatorIsAnsweredWithThePage(): void
+	{
+		$this->requestHeaders = [ 'If-None-Match' => '"' . sha1('<html>old</html>') . '"' ];
+		$this->servePage('<html>page</html>');
+
+		$response = $this->createController()->getPage('test_site', 'about');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertSame('<html>page</html>', $response->render());
+		$this->assertCacheable($response, '<html>page</html>');
+	}
+
+	public static function disabledMaxAgeProvider(): array
+	{
+		return [ 'zero' => [ '0' ], 'negative' => [ '-60' ], 'not a number' => [ 'soon' ], 'fraction' => [ '1.5' ], 'empty' => [ '' ] ];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('disabledMaxAgeProvider')]
+	public function testMaxAgeZeroOrInvalidKeepsTodaysHeaders(string $maxAge): void
+	{
+		$this->httpCacheMaxAge = $maxAge;
+		$this->requestHeaders = [ 'If-None-Match' => '"' . sha1('<html>page</html>') . '"' ];
+		$this->servePage('<html>page</html>');
+
+		$response = $this->createController()->getPage('test_site', 'about');
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertNotCacheable($response);
+
+		$this->hitPage('<html>page</html>');
+		$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+	}
+
+	public function testDefaultMaxAgeIsSixtySeconds(): void
+	{
+		$config = $this->createMock(\OCP\IConfig::class);
+		$config->method('getAppValue')->willReturnArgument(2);
+		$configService = new ConfigService($config, new \Psr\Log\NullLogger());
+
+		$this->assertSame('60', $configService->getAppValue(ConfigService::HTTP_CACHE_MAX_AGE));
+		$this->assertSame(60, $configService->getHttpCacheMaxAge());
+	}
+
+	public function testLoggedInViewerIsNeverCacheable(): void
+	{
+		$this->userId = 'admin';
+		$this->servePage('<html>page</html>');
+		$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+
+		$this->hitPage('<html>page</html>');
+		$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+	}
+
+	public function testPageThatIsNotHttpCacheableIsNeverCacheable(): void
+	{
+		// a private website, a page with an access rule, a draft or scheduled preview (see PicoPageTest)
+		$this->servePage('<html>page</html>', false);
+		$this->pageCacheService->expects($this->once())->method('set')->with(
+			'test_site', 'about', null, false, '<html>page</html>', false, 'text/html; charset=utf-8', null, false
+		);
+		$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+
+		$this->hitPage('<html>page</html>', false);
+		$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+	}
+
+	public function testNotFoundIsNeverCacheable(): void
+	{
+		$this->servePage('<html>404</html>', true, true);
+		$response = $this->createController()->getPage('test_site', 'missing');
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+		$this->assertNotCacheable($response);
+
+		$this->hitPage('<html>404</html>', true, true);
+		$response = $this->createController()->getPage('test_site', 'missing');
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+		$this->assertNotCacheable($response);
+	}
+
+	public function testOnlyGetRequestsAreCacheable(): void
+	{
+		foreach ([ 'HEAD', 'POST' ] as $method) {
+			$this->requestMethod = $method;
+			$this->websitesService = $this->createMock(WebsitesService::class);
+			$this->servePage('<html>page</html>');
+
+			$this->assertNotCacheable($this->createController()->getPage('test_site', 'about'));
+		}
+	}
+
+	public function testScheduledPageLimitsTheFreshness(): void
+	{
+		$this->servePage('<html>blog</html>', true, false, $this->now + 25);
+		$this->assertCacheable($this->createController()->getPage('test_site', 'blog'), '<html>blog</html>', 25);
+
+		$this->hitPage('<html>blog</html>', true, false, $this->now + 10);
+		$this->assertCacheable($this->createController()->getPage('test_site', 'blog'), '<html>blog</html>', 10);
+
+		// a later publish time than the max-age changes nothing
+		$this->hitPage('<html>blog</html>', true, false, $this->now + 3600);
+		$this->assertCacheable($this->createController()->getPage('test_site', 'blog'), '<html>blog</html>', 60);
+	}
+
+	public function testPageThatIsAlreadyDueIsNotCacheable(): void
+	{
+		foreach ([ 0, -5 ] as $offset) {
+			$this->websitesService = $this->createMock(WebsitesService::class);
+			$this->servePage('<html>blog</html>', true, false, $this->now + $offset);
+
+			$this->assertNotCacheable($this->createController()->getPage('test_site', 'blog'));
+		}
+	}
+
+	public function testErrorsAndRedirectsAreNeverCacheable(): void
+	{
+		$this->websitesService->method('getPage')->willThrowException(new WebsiteNotPermittedException('test_site'));
+		$response = $this->createController()->getPage('test_site', 'about');
+		$this->assertInstanceOf(RedirectResponse::class, $response);
+		$this->assertNotCacheable($response);
+
+		$this->websitesService = $this->createMock(WebsitesService::class);
+		$this->websitesService->method('getPage')->willThrowException(new WebsiteNotFoundException('test_site'));
+		$response = $this->createController()->getPage('test_site', 'about');
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+		$this->assertNotCacheable($response);
+
+		$this->websitesService = $this->createMock(WebsitesService::class);
+		$this->websitesService->method('getPage')->willThrowException(new LockedException('content/index.md'));
+		$response = $this->createController()->getPage('test_site', 'about');
+		$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $response->getStatus());
+		$this->assertNotCacheable($response);
+	}
+
+	public function testAssetsKeepTheirOwnCacheHeaders(): void
+	{
+		$this->serveAssets([ 'logo.png' => $this->createAsset('logo.png', 'image/png', 'PNG') ]);
+
+		$response = $this->createController()->getAsset('test_site', 'logo.png', 'assets-etag');
+
+		$this->assertSame('public, max-age=2592000', $response->getHeaders()['Cache-Control'] ?? null);
+		$this->assertSame('"etag-logo.png"', $response->getHeaders()['ETag'] ?? null);
 	}
 }
 
