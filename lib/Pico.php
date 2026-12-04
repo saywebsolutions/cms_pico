@@ -28,6 +28,7 @@ namespace OCA\CMSPico;
 use HTMLPurifier;
 use HTMLPurifier_Config;
 use OCA\CMSPico\Exceptions\WebsiteInvalidFilesystemException;
+use OCA\CMSPico\Files\AbstractStorageNode;
 use OCA\CMSPico\Files\FileInterface;
 use OCA\CMSPico\Files\FolderInterface;
 use OCA\CMSPico\Files\Glob\GlobIterator;
@@ -39,6 +40,7 @@ use OCA\CMSPico\Pico\FeedBuilder;
 use OCA\CMSPico\Pico\PublicPages;
 use OCA\CMSPico\Pico\SearchBuilder;
 use OCA\CMSPico\Pico\SitemapBuilder;
+use OCA\CMSPico\Service\ContentCacheService;
 use OCA\CMSPico\Service\PicoService;
 use OCP\Files\InvalidPathException;
 use OCP\Files\NotFoundException;
@@ -132,6 +134,27 @@ class Pico extends PicoCore
 	/** @var int|null page number of the blog index served at its virtual address blog/page/N (N >= 2), if any */
 	private ?int $blogPage = null;
 
+	/** @var ContentCacheService|null cache of the raw content and purified meta of single content files */
+	private ?ContentCacheService $contentCache = null;
+
+	/**
+	 * @var array<string, string|null>|null versions of the content files (absolute path => version, null if
+	 *                                      unknown), listed once per run in ascending order; see getContentVersions()
+	 */
+	private ?array $contentVersions = null;
+
+	/** @var bool whether listing the content files failed in this run; the content cache isn't used then */
+	private bool $contentVersionsFailed = false;
+
+	/** @var array|null the website's id and folder in the content cache keys; empty if unknown */
+	private ?array $contentCacheScope = null;
+
+	/**
+	 * @var array{key: array, content: string, metaKey?: string, meta?: array}|null the cache entry of the content
+	 *                                                                             file loaded last
+	 */
+	private ?array $loadedContent = null;
+
 	/**
 	 * Pico constructor.
 	 *
@@ -177,6 +200,16 @@ class Pico extends PicoCore
 	{
 		$this->websiteRequest = $websiteRequest;
 		$this->website = $websiteRequest->getWebsite();
+	}
+
+	/**
+	 * Sets the cache of the raw content and purified meta of single content files.
+	 *
+	 * @param ContentCacheService $contentCache
+	 */
+	public function setContentCache(ContentCacheService $contentCache): void
+	{
+		$this->contentCache = $contentCache;
 	}
 
 	/**
@@ -684,13 +717,226 @@ class Pico extends PicoCore
 	 */
 	public function loadFileContent($absolutePath): string
 	{
+		$cacheKey = $this->getContentCacheKey($absolutePath);
+		if ($cacheKey !== null) {
+			$entry = $this->contentCache->get($cacheKey);
+			if (($entry !== null) && isset($entry['content']) && is_string($entry['content'])) {
+				$this->loadedContent = [ 'key' => $cacheKey, 'content' => $entry['content'] ];
+				if (isset($entry['metaKey'], $entry['meta']) && is_string($entry['metaKey']) && is_array($entry['meta'])) {
+					$this->loadedContent['metaKey'] = $entry['metaKey'];
+					$this->loadedContent['meta'] = $entry['meta'];
+				}
+
+				return $entry['content'];
+			}
+		}
+
+		$this->loadedContent = null;
+
 		/** @var FolderInterface $folder */
 		/** @var string $basePath */
 		/** @var string $relativePath */
 		[$folder, $basePath, $relativePath] = $this->picoService->getRelativePath($this->website, $absolutePath);
 
 		$file = $folder->getFile($relativePath);
-		return $file->getContent();
+		$content = $file->getContent();
+
+		// on local storage, the version is the hash of the bytes taken while listing; a file changed since must
+		// not be stored under it (the next run lists the new bytes)
+		$version = ($cacheKey !== null) ? (string) end($cacheKey) : '';
+		if ((strncmp($version, 'local:', 6) === 0) && ($version !== 'local:' . hash('xxh128', $content))) {
+			$cacheKey = null;
+		}
+
+		if ($cacheKey !== null) {
+			$this->loadedContent = [ 'key' => $cacheKey, 'content' => $content ];
+			$this->contentCache->set($cacheKey, [ 'content' => $content ]);
+		}
+
+		return $content;
+	}
+
+	/**
+	 * Returns the parts of the content cache key of a content file, or null if the file isn't cached: without
+	 * a memory cache, for files outside the content folder and for files whose version is unknown.
+	 *
+	 * The key holds the website's id and folder, the file's path in the content folder and its version (see
+	 * getContentVersions()); the service adds the app version.
+	 *
+	 * @param string $absolutePath
+	 *
+	 * @return array|null
+	 */
+	private function getContentCacheKey(string $absolutePath): ?array
+	{
+		if (!$this->isContentCacheEnabled()) {
+			return null;
+		}
+
+		$contentDir = (string) $this->getConfig('content_dir');
+		if ((strncmp($absolutePath, $contentDir, strlen($contentDir)) !== 0)) {
+			return null;
+		}
+
+		// Pico looks up 404 pages as e.g. "<content_dir>./404.md"
+		$relativePath = (string) preg_replace('#(?<=^|/)(?:\./)+#', '', substr($absolutePath, strlen($contentDir)));
+
+		$version = $this->getContentVersions()[$contentDir . $relativePath] ?? null;
+		if ($version === null) {
+			return null;
+		}
+
+		if ($this->contentCacheScope === null) {
+			try {
+				$this->contentCacheScope = [ $this->website->getId(), $this->website->getWebsitePath() ];
+			} catch (\Exception $e) {
+				$this->contentCacheScope = [];
+			}
+		}
+
+		if ($this->contentCacheScope === []) {
+			return null;
+		}
+
+		return array_merge($this->contentCacheScope, [ $relativePath, $version ]);
+	}
+
+	/**
+	 * Returns whether the content cache is used in this run (not if the content files couldn't be listed).
+	 *
+	 * @return bool
+	 */
+	private function isContentCacheEnabled(): bool
+	{
+		return ($this->contentCache !== null) && $this->contentCache->isEnabled() && ($this->website !== null)
+			&& ((string) $this->getConfig('content_dir') !== '') && ($this->getContentVersions() !== null);
+	}
+
+	/**
+	 * Lists the website's content files (with the content extension) with their versions, once per run: a
+	 * changed file gets a new version, so its cache entries aren't used anymore.
+	 *
+	 * On local storage, the version is a hash of the file's bytes on the disk, so every change is noticed,
+	 * also a file written on the server before `occ files:scan` (an entry is stored only if the bytes read
+	 * later have the same hash, see loadFileContent()). Otherwise the folder is listed through Nextcloud's
+	 * file layer and the version is the file's etag, mtime and size from Nextcloud's file cache.
+	 *
+	 * If listing fails, null is returned and the run doesn't use the content cache: Pico lists and reads
+	 * the content files like before, so an error never looks like a website without pages.
+	 *
+	 * @return array<string, string|null>|null absolute path => version (null if unknown), in ascending order;
+	 *                                         null if the content folder couldn't be listed
+	 */
+	private function getContentVersions(): ?array
+	{
+		if ($this->contentVersions !== null) {
+			return $this->contentVersions;
+		}
+
+		if ($this->contentVersionsFailed) {
+			return null;
+		}
+
+		$this->contentVersions = [];
+		clearstatcache();
+
+		$contentDir = rtrim((string) $this->getConfig('content_dir'), '/');
+		$contentExt = (string) $this->getConfig('content_ext');
+
+		try {
+			/** @var FolderInterface $folder */
+			/** @var string $relativePath */
+			[$folder, , $relativePath] = $this->picoService->getRelativePath($this->website, $contentDir);
+
+			if ($folder->isLocal()) {
+				$this->scanLocalContentVersions($contentDir, $contentExt);
+			} else {
+				$contentFolder = ($relativePath !== '') ? $folder->getFolder($relativePath) : $folder;
+				$this->scanStorageContentVersions($contentFolder->fakeRoot(), $contentDir, $contentExt);
+			}
+		} catch (\Exception $e) {
+			$this->contentVersions = null;
+			$this->contentVersionsFailed = true;
+		}
+
+		return $this->contentVersions;
+	}
+
+	/**
+	 * Lists a local content directory recursively like Pico's getFiles() does (ascending order).
+	 *
+	 * @param string $directory
+	 * @param string $fileExtension
+	 */
+	private function scanLocalContentVersions(string $directory, string $fileExtension): void
+	{
+		$files = @scandir($directory, SCANDIR_SORT_ASCENDING);
+		if ($files === false) {
+			throw new \RuntimeException('Unable to list content directory: ' . $directory);
+		}
+
+		foreach ($files as $file) {
+			// exclude hidden files/dirs starting with a .; this also excludes the special dirs . and ..
+			// exclude files ending with a ~ (vim/nano backup) or # (emacs backup)
+			if (($file[0] === '.') || in_array(substr($file, -1), [ '~', '#' ], true)) {
+				continue;
+			}
+
+			$path = $directory . '/' . $file;
+			if (is_dir($path)) {
+				$this->scanLocalContentVersions($path, $fileExtension);
+			} elseif (($fileExtension === '') || (substr($file, -strlen($fileExtension)) === $fileExtension)) {
+				// a hash of the bytes on the disk notices every change, even one within the same second that
+				// keeps the size (reading the files from the disk is cheap, unlike through Nextcloud)
+				$hash = @hash_file('xxh128', $path);
+				$this->contentVersions[$path] = ($hash !== false) ? 'local:' . $hash : null;
+			}
+		}
+	}
+
+	/**
+	 * Lists a content folder recursively through Nextcloud's file layer.
+	 *
+	 * @param FolderInterface $folder
+	 * @param string          $directory
+	 * @param string          $fileExtension
+	 */
+	private function scanStorageContentVersions(FolderInterface $folder, string $directory, string $fileExtension): void
+	{
+		$folderFilter = function (NodeInterface $node) use ($fileExtension): bool {
+			$fileName = $node->getName();
+
+			// exclude hidden files/dirs starting with a .
+			// exclude files ending with a ~ (vim/nano backup) or # (emacs backup)
+			if (($fileName === '') || ($fileName[0] === '.') || in_array($fileName[-1], [ '~', '#' ], true)) {
+				return false;
+			}
+
+			if ($node->isFile()) {
+				/** @var FileInterface $node */
+				if ($fileExtension && ($fileExtension !== '.' . $node->getExtension())) {
+					return false;
+				}
+			}
+
+			return true;
+		};
+
+		$folderIterator = new \RecursiveCallbackFilterIterator($folder, $folderFilter);
+		foreach (new \RecursiveIteratorIterator($folderIterator) as $file) {
+			/** @var FileInterface $file */
+			$version = null;
+			if ($file instanceof AbstractStorageNode) {
+				try {
+					$ocNode = $file->getOCNode();
+					$version = 'storage:' . $ocNode->getEtag() . ':' . $ocNode->getMTime() . ':' . $ocNode->getSize();
+				} catch (\Exception $e) {
+					$version = null;
+				}
+			}
+
+			$this->contentVersions[$directory . $file->getPath()] = $version;
+		}
 	}
 
 	/**
@@ -704,8 +950,45 @@ class Pico extends PicoCore
 	 */
 	public function parseFileMeta($rawContent, array $headers): array
 	{
+		// the purified meta of the content file loaded last is cached with its content
+		$entry = $this->loadedContent;
+		if (($entry !== null) && ($entry['content'] === $rawContent)) {
+			$metaKey = $this->getMetaCacheKey($headers);
+			if (isset($entry['metaKey'], $entry['meta']) && ($entry['metaKey'] === $metaKey)) {
+				return $entry['meta'];
+			}
+
+			$meta = $this->purifyFileMeta(parent::parseFileMeta($rawContent, $headers));
+
+			$this->loadedContent['metaKey'] = $metaKey;
+			$this->loadedContent['meta'] = $meta;
+			$this->contentCache->set($entry['key'], [ 'content' => $rawContent, 'metaKey' => $metaKey, 'meta' => $meta ]);
+
+			return $meta;
+		}
+
 		$meta = parent::parseFileMeta($rawContent, $headers);
 		return $this->purifyFileMeta($meta);
+	}
+
+	/**
+	 * Returns a hash of everything besides a file's content the parsed and purified meta depends on: the meta
+	 * headers, the timezone, the date format and locale and the loaded plugins (they may change the YAML
+	 * parser and the HTMLPurifier).
+	 *
+	 * @param string[] $headers
+	 *
+	 * @return string
+	 */
+	private function getMetaCacheKey(array $headers): string
+	{
+		return hash('sha256', serialize([
+			$headers,
+			date_default_timezone_get(),
+			$this->getConfig('date_format'),
+			setlocale(LC_TIME, '0'),
+			array_keys($this->getPlugins() ?? []),
+		]));
 	}
 
 	/**
@@ -816,6 +1099,15 @@ class Pico extends PicoCore
 		/** @var FolderInterface $folder */
 		/** @var string $basePath */
 		/** @var string $relativePath */
+		if ($this->isContentCacheEnabled()
+			&& (rtrim($absolutePath, '/') === rtrim((string) $this->getConfig('content_dir'), '/'))
+			&& ($fileExtension === (string) $this->getConfig('content_ext'))
+		) {
+			// the content files are listed once per run, with their versions for the content cache
+			$result = array_keys($this->getContentVersions());
+			return ($order === self::SORT_DESC) ? array_reverse($result) : $result;
+		}
+
 		[$folder, $basePath, $relativePath] = $this->picoService->getRelativePath($this->website, $absolutePath);
 
 		if ($folder->isLocal()) {

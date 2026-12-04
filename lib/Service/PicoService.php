@@ -93,6 +93,9 @@ class PicoService
 	/** @var ConfigService */
 	private $configService;
 
+	/** @var ContentCacheService */
+	private $contentCacheService;
+
 	/**
 	 * PicoService constructor.
 	 *
@@ -103,6 +106,7 @@ class PicoService
 	 * @param FileService     $fileService
 	 * @param MiscService     $miscService
 	 * @param ConfigService   $configService
+	 * @param ContentCacheService $contentCacheService
 	 */
 	public function __construct(
 		LoggerInterface $logger,
@@ -111,7 +115,8 @@ class PicoService
 		PluginsService $pluginsService,
 		FileService $fileService,
 		MiscService $miscService,
-		ConfigService $configService
+		ConfigService $configService,
+		ContentCacheService $contentCacheService
 	) {
 		$this->logger = $logger;
 		$this->assetsService = $assetsService;
@@ -120,6 +125,7 @@ class PicoService
 		$this->fileService = $fileService;
 		$this->miscService = $miscService;
 		$this->configService = $configService;
+		$this->contentCacheService = $contentCacheService;
 	}
 
 	/**
@@ -199,6 +205,7 @@ class PicoService
 
 		$pico->setRequestUrl($websiteRequest->getPage());
 		$pico->setNextcloudWebsite($websiteRequest);
+		$pico->setContentCache($this->contentCacheService);
 
 		$pico->setConfig(
 			[
