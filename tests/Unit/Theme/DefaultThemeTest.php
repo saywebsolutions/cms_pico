@@ -2125,4 +2125,155 @@ class DefaultThemeTest extends TestCase
 			$this->assertStringNotContainsString($word, $body);
 		}
 	}
+
+	/* Search page */
+
+	private const SEARCH_SCRIPT_TAG = '<script defer nonce="n0nce" src="/themes/default/search.js"></script>';
+
+	private function renderSearch(string $id = 'blog/search'): string
+	{
+		$post = self::postPage('blog/secret-post', 'A very secret post title', 3, ['news'], ['description' => 'Its description']);
+		return $this->render('search', [
+			'current_page' => ['id' => $id],
+			'meta' => ['title' => 'Search'],
+			'theme_url' => '/themes/default',
+			'config' => ['csp_nonce' => 'n0nce'],
+			'pages' => self::TRANSLATED_PAGES,
+		], ['blog/secret-post' => $post]);
+	}
+
+	public function testSearchPageNeitherLoadsLunrNorListsPosts(): void
+	{
+		$html = $this->renderSearch();
+		$this->assertStringNotContainsString('lunr', $html);
+		$this->assertStringNotContainsString('A very secret post title', $html);
+		$this->assertStringNotContainsString('Its description', $html);
+		$this->assertStringNotContainsString('secret-post', $html);
+		$this->assertStringNotContainsString('var posts', $html);
+		$this->assertFileDoesNotExist(self::THEME_DIR . 'lunr.min.js');
+
+		$source = (string) file_get_contents(self::THEME_DIR . 'search.twig');
+		$this->assertStringNotContainsString('pages(', $source);
+		$this->assertStringNotContainsString('lunr', $source);
+	}
+
+	public function testSearchPageLoadsOnlyItsScriptWithTheNonce(): void
+	{
+		$html = $this->renderSearch();
+		$this->assertSame(1, substr_count($html, self::SEARCH_SCRIPT_TAG));
+		$this->assertStringContainsString(self::SEARCH_SCRIPT_TAG, substr($html, (int) strpos($html, '</main>')));
+		$this->assertSame(0, preg_match('/<script(?![^>]*nonce="n0nce")(?![^>]*type="application\/ld\+json")[^>]*>/', $html), 'script without nonce');
+		// the theme toggle and the search script; no inline search code
+		$this->assertSame(3, substr_count($html, '<script'));
+
+		$this->assertSame(1, preg_match('#<form id="search-form" role="search" hidden data-endpoint="([^"]*)"#', $html, $form));
+		$this->assertSame('/search.json', html_entity_decode($form[1], ENT_QUOTES | ENT_HTML5));
+		$this->assertStringContainsString('<input type="search" id="search-input" name="q"', $html);
+
+		foreach (self::TEMPLATES as $name) {
+			$source = (string) file_get_contents(self::THEME_DIR . $name . '.twig');
+			$this->assertSame($name === 'search' ? 1 : 0, substr_count($source, '/search.js"'), $name);
+			$this->assertSame($name === 'search' ? 1 : 0, substr_count($source, 'search.json'), $name);
+		}
+	}
+
+	public static function searchTextsProvider(): array
+	{
+		return [
+			'en' => ['blog/search', 'Search needs JavaScript. Please turn it on in your browser to search the posts.', 'No results found.', 'Search posts…'],
+			'fr' => ['fr/blog/search', 'La recherche nécessite JavaScript. Activez-le dans votre navigateur pour rechercher dans les articles.', 'Aucun résultat.', 'Rechercher des articles…'],
+			'es' => ['es/blog/search', 'La búsqueda necesita JavaScript. Actívalo en tu navegador para buscar en las entradas.', 'No se encontraron resultados.', 'Buscar entradas…'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('searchTextsProvider')]
+	public function testWithoutJavaScriptTheSearchPageSaysItNeedsIt(string $id, string $noscript, string $noResults, string $placeholder): void
+	{
+		$html = $this->renderSearch($id);
+		$this->assertStringContainsString('<noscript><p class="search-noscript">' . htmlspecialchars($noscript, ENT_NOQUOTES) . '</p></noscript>', $html);
+
+		$this->assertSame(1, preg_match('#<form [^>]*\bhidden\b[^>]*data-no-results="([^"]*)" data-error="([^"]*)">#', $html, $form));
+		$this->assertSame($noResults, html_entity_decode($form[1], ENT_QUOTES | ENT_HTML5));
+		$this->assertNotSame('', $form[2]);
+		$this->assertSame(1, preg_match('#placeholder="([^"]*)"#', $html, $input));
+		$this->assertSame($placeholder, html_entity_decode($input[1], ENT_QUOTES | ENT_HTML5));
+	}
+
+	public function testSearchScriptBuildsResultsWithoutHtml(): void
+	{
+		$script = (string) file_get_contents(self::THEME_DIR . 'search.js');
+
+		foreach (['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function', 'RegExp(', 'DOMParser', 'createContextualFragment', 'jQuery', '$('] as $word) {
+			$this->assertStringNotContainsString($word, $script);
+		}
+		$this->assertStringContainsString('.textContent = ', $script);
+		$this->assertStringContainsString("document.createElement('mark')", $script);
+		$this->assertStringContainsString('document.createTextNode(', $script);
+		// the only regular expressions are fixed ones
+		preg_match_all('#(?<![\w)\]])/(?![/*])((?:\\\\.|\[[^\]]*\]|[^/\n\\\\])+)/[gimsuy]*#', $script, $regexes);
+		$this->assertSame(['[\p{L}\p{N}]+', '^(https?:\/\/|\/(?!\/))'], $regexes[1]);
+	}
+
+	public function testSearchScriptLoadsTheDocumentOnceAndNeverSendsTheQuery(): void
+	{
+		$script = (string) file_get_contents(self::THEME_DIR . 'search.js');
+
+		// one request, to the endpoint from the page as it is: no query string is ever added
+		$this->assertSame(1, substr_count($script, 'fetch('));
+		$this->assertStringContainsString('fetch(endpoint, ', $script);
+		$this->assertStringContainsString("form.getAttribute('data-endpoint')", $script);
+		$this->assertStringNotContainsString('encodeURIComponent', $script);
+		$this->assertStringNotContainsString("'q='", $script);
+		$this->assertStringNotContainsString("'?'", $script);
+		$this->assertStringNotContainsString('://', $script);
+		// loaded once, again only after a failure, and only when the visitor types or arrives with ?q=
+		$this->assertSame(1, substr_count($script, 'if (!loading) {'));
+		$this->assertStringContainsString('loading = null;', $script);
+		$this->assertStringContainsString('if (posts === null) {', $script);
+		$this->assertStringContainsString("input.addEventListener('input', function () {", $script);
+		$this->assertSame(3, substr_count($script, 'load()'));
+		$this->assertSame(0, substr_count(substr($script, (int) strpos($script, 'form.hidden = false;')), 'load()'));
+	}
+
+	public function testSearchScriptMatchesRanksAndCutsLikeTheTicket(): void
+	{
+		$script = (string) file_get_contents(self::THEME_DIR . 'search.js');
+
+		$this->assertStringContainsString('var MAX_RESULTS = 50;', $script);
+		$this->assertStringContainsString('var SNIPPET_LENGTH = 160;', $script);
+		$this->assertStringContainsString('var MAX_TERMS = 8;', $script);
+		$this->assertStringContainsString('var MAX_QUERY_LENGTH = 100;', $script);
+		$this->assertStringContainsString('found.slice(0, MAX_RESULTS)', $script);
+		// case ignored, a word also finds longer words that start with it
+		$this->assertStringContainsString('match[0].toLowerCase()', $script);
+		$this->assertStringContainsString('return word.lastIndexOf(term, 0) === 0;', $script);
+		// more words, then title, then tags and description, then the document's order (newest first)
+		$this->assertStringContainsString(
+			'return (b.count - a.count) || (b.titleCount - a.titleCount) || (b.metaCount - a.metaCount)' . "\n"
+				. '                || (a.post.order - b.post.order);',
+			$script
+		);
+		$this->assertStringContainsString("metaWords: words(description + ' ' + tags.join(' '))", $script);
+		// snippet around the first match in the text, else the description, else the start of the text
+		$this->assertStringContainsString('excerpt = snippet(post.text, text.first);', $script);
+		$this->assertStringContainsString('excerpt = post.description;', $script);
+		$this->assertStringContainsString('excerpt = snippet(post.text, 0);', $script);
+	}
+
+	public function testSearchScriptWaitsAndFollowsTheAddress(): void
+	{
+		$script = (string) file_get_contents(self::THEME_DIR . 'search.js');
+
+		$this->assertStringContainsString('var DELAY = 300;', $script);
+		$this->assertStringContainsString('var MIN_LENGTH = 2;', $script);
+		$this->assertStringContainsString('timer = setTimeout(show, DELAY);', $script);
+		$this->assertStringContainsString('clearTimeout(timer)', $script);
+		// results always follow what the box holds when they are shown
+		$this->assertStringContainsString("function show() {\n        var query = input.value.trim();", $script);
+		$this->assertStringContainsString('load().then(show, ', $script);
+		$this->assertStringContainsString("new URLSearchParams(window.location.search).get('q')", $script);
+		$this->assertStringContainsString("address.searchParams.set('q', query)", $script);
+		$this->assertStringContainsString('history.replaceState(', $script);
+		$this->assertStringContainsString('form.hidden = false;', $script);
+	}
 }

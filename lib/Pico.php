@@ -37,6 +37,7 @@ use OCA\CMSPico\Model\WebsiteRequest;
 use OCA\CMSPico\Pico\Core\Pico as PicoCore;
 use OCA\CMSPico\Pico\FeedBuilder;
 use OCA\CMSPico\Pico\PublicPages;
+use OCA\CMSPico\Pico\SearchBuilder;
 use OCA\CMSPico\Pico\SitemapBuilder;
 use OCA\CMSPico\Service\PicoService;
 use OCP\Files\InvalidPathException;
@@ -474,7 +475,8 @@ class Pico extends PicoCore
 	 * of favicon.png and favicon.ico in the website's assets folder, and the URL and pixel size of the website's
 	 * logo (logo_url, logo_width, logo_height; see getLogoVariables()), and the page of the blog index to show
 	 * (blog_page, 1 unless served at blog/page/N, whose canonical URL is then that address) with the number of
-	 * posts per page (blog_posts_per_page).
+	 * posts per page (blog_posts_per_page). The built-in search.json gets its JSON document of every listed
+	 * post (search_json, see SearchBuilder).
 	 *
 	 * @return array template variables
 	 */
@@ -525,7 +527,30 @@ class Pico extends PicoCore
 			}
 		}
 
+		if ($this->builtinDocument === 'search.json') {
+			$twigVariables['search_json'] = $this->getSearchJson();
+		}
+
 		return $twigVariables;
+	}
+
+	/**
+	 * Returns the JSON document of the built-in search.json: every listed post with its plain text. It takes
+	 * no query (the browser searches it), so it is the same for every visitor and fits the page cache.
+	 *
+	 * @return string
+	 */
+	private function getSearchJson(): string
+	{
+		$searchBuilder = new SearchBuilder(function (array $page): string {
+			$markdown = $this->prepareFileContent((string) ($page['raw_content'] ?? ''), $page['meta'] ?? []);
+			return (string) $this->parseFileContent($markdown);
+		});
+
+		return (string) json_encode(
+			$searchBuilder->getDocument($this->getPages() ?? [], $this->getCurrentTime()),
+			JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+		);
 	}
 
 	/**
@@ -571,7 +596,8 @@ class Pico extends PicoCore
 	}
 
 	/**
-	 * Serves the built-in sitemap.xml, robots.txt and Atom feed (`feed`) if the website's content has no such page.
+	 * Serves the built-in sitemap.xml, robots.txt, Atom feed (`feed`) and search answer (search.json) if the
+	 * website's content has no such page.
 	 * Records a request of a page of the blog index (blog/page/N) without such a content file, see buildPageTree().
 	 *
 	 * Pico takes its 404 path for these requests; instead of the 404 page, an empty page is

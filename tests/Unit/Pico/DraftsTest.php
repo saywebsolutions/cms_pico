@@ -295,12 +295,14 @@ class DraftsTest extends TestCase
 
 	public function testUnpublishedPostsAreNotInTheSearchData(): void
 	{
-		$this->runPico('blog/search');
+		foreach ([ null, self::OWNER ] as $viewer) {
+			$this->runPico('search.json', $viewer);
 
-		$this->assertSame(1, preg_match('/var posts = \[(.*?)\];/s', $this->output, $matches));
-		$this->assertStringContainsString('"id": "blog/published"', $matches[1]);
-		$this->assertStringNotContainsString('blog/draft', $matches[1]);
-		$this->assertStringNotContainsString('blog/scheduled', $matches[1]);
+			$urls = array_column(json_decode($this->output, true)['posts'], 'url');
+			$this->assertSame([ self::SITE_URL . 'blog/published' ], $urls);
+			$this->assertStringNotContainsString('blog/draft', $this->output);
+			$this->assertStringNotContainsString('blog/scheduled', $this->output);
+		}
 	}
 
 	public function testUnpublishedPostsAreNotInTheSitemapOrFeed(): void
@@ -383,7 +385,7 @@ class DraftsTest extends TestCase
 		$this->assertStringNotContainsString('page-status', $this->output);
 		$this->assertNull($pico->getNextPublishTime());
 
-		foreach ([ 'blog', 'blog/tags/news', 'blog/search', 'sitemap.xml', 'feed' ] as $page) {
+		foreach ([ 'blog', 'blog/tags/news', 'search.json', 'sitemap.xml', 'feed' ] as $page) {
 			$this->runPico($page, null, $now);
 			$this->assertStringContainsString('blog/scheduled', $this->output, $page);
 			$this->assertStringNotContainsString('blog/draft', $this->output, $page);
@@ -430,7 +432,7 @@ class DraftsTest extends TestCase
 
 	public function testNextPublishTimeIsTheEarliestScheduledTimeOnEveryPage(): void
 	{
-		foreach ([ 'blog', 'blog/scheduled', 'blog/missing', 'sitemap.xml' ] as $page) {
+		foreach ([ 'blog', 'blog/scheduled', 'blog/missing', 'sitemap.xml', 'search.json' ] as $page) {
 			$pico = $this->runPico($page);
 			$this->assertSame($this->scheduledTime, $pico->getNextPublishTime(), $page);
 			$this->assertSame($this->scheduledTime, $this->wrapPage($pico)->getNextPublishTime(), $page);

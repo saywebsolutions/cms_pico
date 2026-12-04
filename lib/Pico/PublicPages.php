@@ -25,7 +25,7 @@ namespace OCA\CMSPico\Pico;
 /**
  * The built-in documents of every website, the rule which pages are published at all (drafts and
  * scheduled pages are not) and the rule which pages machine-readable listings (sitemap.xml, the
- * Atom feed) publish.
+ * Atom feed) publish and the search (search.json) finds.
  */
 final class PublicPages
 {
@@ -37,6 +37,7 @@ final class PublicPages
 		'sitemap.xml' => [ '@cms_pico/sitemap.xml.twig', 'application/xml; charset=utf-8' ],
 		'robots.txt' => [ '@cms_pico/robots.txt.twig', 'text/plain; charset=utf-8' ],
 		'feed' => [ '@cms_pico/feed.xml.twig', 'application/atom+xml; charset=utf-8' ],
+		'search.json' => [ '@cms_pico/search.json.twig', 'application/json; charset=utf-8' ],
 	];
 
 	/**
